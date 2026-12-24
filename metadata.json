@@ -1,0 +1,6 @@
+{
+  "name": "CB1000R Journal",
+  "description": "A sleek dark photography gallery and build journal dedicated to riding the Honda CB1000R Neo Sports Café across alpine passes, coastlines, forests, and cityscapes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

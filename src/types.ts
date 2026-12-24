@@ -1,0 +1,60 @@
+export type PhotoCategory = 'Alpine' | 'Urban' | 'Coast' | 'Forest' | 'Detail';
+
+export interface CameraExif {
+  camera: string;
+  lens: string;
+  aperture: string;
+  shutter: string;
+  iso: string;
+}
+
+export interface PhotoFrame {
+  id: string;
+  title: string;
+  category: PhotoCategory;
+  location: string;
+  region: string;
+  date: string;
+  imageUrl: string;
+  alt: string;
+  featuredSpan?: boolean;
+  aspectClass?: string;
+  caption: string;
+  exif: CameraExif;
+  coordinates?: string;
+  isCustom?: boolean;
+}
+
+export type ProjectStatus = 'Completed' | 'Installed' | 'In Progress';
+
+export interface BuildProject {
+  id: string;
+  index: string;
+  title: string;
+  category: string;
+  status: ProjectStatus;
+  date: string;
+  hours: string;
+  weightDelta: string;
+  summary: string;
+  notes: string;
+  parts: string[];
+  isCustom?: boolean;
+}
+
+export interface RidingRoute {
+  id: string;
+  index: string;
+  name: string;
+  region: string;
+  distance: string;
+  bestLight: string;
+  surface: string;
+  filterCategory: PhotoCategory;
+  description: string;
+}
+
+export interface SpecRow {
+  label: string;
+  value: string;
+}

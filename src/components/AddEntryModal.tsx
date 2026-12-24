@@ -259,35 +259,35 @@ export function AddEntryModal({
   };
 
   const inputClass =
-    'w-full bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-3.5 py-2.5 text-sm text-[#F2F7FB] placeholder-[#8FA9C2] focus:outline-none focus:border-[#D63344] transition-colors';
+    'w-full bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-3.5 py-2.5 text-sm text-[#EEF7F8] placeholder-[#83AEB5] focus:outline-none focus:border-[#D93848] transition-colors';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Add Entry"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1726]/85 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06181D]/66 backdrop-blur-sm p-4"
       onClick={() => !submitting && onClose()}
     >
       <div
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-[#162B44] border border-[#C4DCF4]/15 rounded-2xl shadow-2xl"
+        className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-[#0E3038]/92 backdrop-blur-md border border-[#A2E0E8]/15 rounded-2xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#C4DCF4]/12">
-          <h2 className="text-lg font-semibold text-[#F2F7FB] tracking-tight">Add Entry</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#A2E0E8]/12">
+          <h2 className="text-lg font-semibold text-[#EEF7F8] tracking-tight">Add Entry</h2>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-[#BDD0E2] hover:text-white hover:bg-[#223F61] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            className="p-1.5 text-[#B4D3D8] hover:text-white hover:bg-[#174752] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="px-6 pt-5">
-          <div className="inline-flex items-center gap-1 p-1 bg-[#1B3350] rounded-lg border border-[#C4DCF4]/10">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg border border-[#A2E0E8]/10">
             <button
               type="button"
               onClick={() => {
@@ -296,8 +296,8 @@ export function AddEntryModal({
               }}
               className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'photo'
-                  ? 'bg-[#D63344] text-white'
-                  : 'text-[#BDD0E2] hover:text-white'
+                  ? 'bg-[#D93848] text-white'
+                  : 'text-[#B4D3D8] hover:text-white'
               }`}
             >
               Add Photo
@@ -310,8 +310,8 @@ export function AddEntryModal({
               }}
               className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'project'
-                  ? 'bg-[#D63344] text-white'
-                  : 'text-[#BDD0E2] hover:text-white'
+                  ? 'bg-[#D93848] text-white'
+                  : 'text-[#B4D3D8] hover:text-white'
               }`}
             >
               Add Project
@@ -329,7 +329,7 @@ export function AddEntryModal({
           <form onSubmit={handleSubmitPhoto} className="p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Title</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Title</label>
                 <input
                   type="text"
                   maxLength={120}
@@ -340,7 +340,7 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Category</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Category</label>
                 <select
                   value={photoCategory}
                   onChange={(e) => setPhotoCategory(e.target.value as PhotoCategory)}
@@ -357,7 +357,7 @@ export function AddEntryModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Location</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Location</label>
                 <input
                   type="text"
                   maxLength={120}
@@ -368,7 +368,7 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Region</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Region</label>
                 <input
                   type="text"
                   maxLength={120}
@@ -379,7 +379,7 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Date</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Date</label>
                 <input
                   type="text"
                   maxLength={60}
@@ -392,7 +392,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">
                 Photo Upload or HTTPS Image URL
               </label>
               <div className="flex flex-col sm:flex-row gap-2.5">
@@ -404,7 +404,7 @@ export function AddEntryModal({
                   className={inputClass}
                   readOnly={photoUrl.startsWith('data:')}
                 />
-                <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#203B5C] hover:bg-[#2A4B72] border border-[#C4DCF4]/18 rounded-lg text-xs font-medium text-[#F2F7FB] cursor-pointer whitespace-nowrap shrink-0 transition-colors">
+                <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#174752] hover:bg-[#1E5966] border border-[#A2E0E8]/18 rounded-lg text-xs font-medium text-[#EEF7F8] cursor-pointer whitespace-nowrap shrink-0 transition-colors">
                   <Upload className="w-3.5 h-3.5" />
                   Upload
                   <input
@@ -416,7 +416,7 @@ export function AddEntryModal({
                 </label>
               </div>
               {photoUrl && (
-                <div className="mt-3 relative rounded-lg overflow-hidden border border-[#C4DCF4]/15 h-36 bg-[#112236]">
+                <div className="mt-3 relative rounded-lg overflow-hidden border border-[#A2E0E8]/15 h-36 bg-[#0A252C]">
                   <img
                     src={photoUrl}
                     alt="Preview"
@@ -434,7 +434,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">Field Notes</label>
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">Field Notes</label>
               <textarea
                 rows={2}
                 maxLength={1200}
@@ -445,8 +445,8 @@ export function AddEntryModal({
               />
             </div>
 
-            <div className="pt-2 border-t border-[#C4DCF4]/12">
-              <p className="text-xs text-[#8FA9C2] mb-3">Camera Settings</p>
+            <div className="pt-2 border-t border-[#A2E0E8]/12">
+              <p className="text-xs text-[#83AEB5] mb-3">Camera Settings</p>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 <input
                   type="text"
@@ -454,7 +454,7 @@ export function AddEntryModal({
                   value={camera}
                   onChange={(e) => setCamera(e.target.value)}
                   placeholder="Body"
-                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-2.5 py-2 text-xs text-[#EEF7F8] font-mono focus:outline-none focus:border-[#D93848]"
                 />
                 <input
                   type="text"
@@ -462,7 +462,7 @@ export function AddEntryModal({
                   value={lens}
                   onChange={(e) => setLens(e.target.value)}
                   placeholder="Lens"
-                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-2.5 py-2 text-xs text-[#EEF7F8] font-mono focus:outline-none focus:border-[#D93848]"
                 />
                 <input
                   type="text"
@@ -470,7 +470,7 @@ export function AddEntryModal({
                   value={aperture}
                   onChange={(e) => setAperture(e.target.value)}
                   placeholder="f/2.8"
-                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-2.5 py-2 text-xs text-[#EEF7F8] font-mono focus:outline-none focus:border-[#D93848]"
                 />
                 <input
                   type="text"
@@ -478,7 +478,7 @@ export function AddEntryModal({
                   value={shutter}
                   onChange={(e) => setShutter(e.target.value)}
                   placeholder="1/125s"
-                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-2.5 py-2 text-xs text-[#EEF7F8] font-mono focus:outline-none focus:border-[#D93848]"
                 />
                 <input
                   type="text"
@@ -486,7 +486,7 @@ export function AddEntryModal({
                   value={iso}
                   onChange={(e) => setIso(e.target.value)}
                   placeholder="ISO"
-                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-2.5 py-2 text-xs text-[#EEF7F8] font-mono focus:outline-none focus:border-[#D93848]"
                 />
               </div>
             </div>
@@ -496,14 +496,14 @@ export function AddEntryModal({
                 type="button"
                 disabled={submitting}
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium text-[#B4D3D8] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submitting ? 'Saving...' : 'Save Photo'}
               </button>
@@ -513,7 +513,7 @@ export function AddEntryModal({
           <form onSubmit={handleSubmitProject} className="p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Project Title</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Project Title</label>
                 <input
                   type="text"
                   maxLength={140}
@@ -524,7 +524,7 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Category</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Category</label>
                 <input
                   type="text"
                   maxLength={80}
@@ -538,7 +538,7 @@ export function AddEntryModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Status</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Status</label>
                 <select
                   value={projStatus}
                   onChange={(e) => setProjStatus(e.target.value as ProjectStatus)}
@@ -552,7 +552,7 @@ export function AddEntryModal({
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Hours</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Hours</label>
                 <input
                   type="text"
                   maxLength={30}
@@ -563,7 +563,7 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1.5">Weight Change</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Weight Change</label>
                 <input
                   type="text"
                   maxLength={30}
@@ -576,7 +576,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">Date</label>
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">Date</label>
               <input
                 type="text"
                 maxLength={60}
@@ -588,7 +588,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">Short Summary</label>
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">Short Summary</label>
               <input
                 type="text"
                 maxLength={400}
@@ -600,7 +600,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">Workshop Notes</label>
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">Workshop Notes</label>
               <textarea
                 rows={2}
                 maxLength={2000}
@@ -612,7 +612,7 @@ export function AddEntryModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">
                 Parts Used (one per line)
               </label>
               <textarea
@@ -636,7 +636,7 @@ export function AddEntryModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submitting ? 'Saving...' : 'Save Project'}
               </button>

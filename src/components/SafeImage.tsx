@@ -16,10 +16,10 @@ export function SafeImage({ src, alt, className = '', fallbackTitle }: SafeImage
       <div
         role="img"
         aria-label={alt}
-        className={`flex flex-col items-center justify-center bg-[#1B3350] text-[#8FA9C2] p-6 text-center ${className}`}
+        className={`flex flex-col items-center justify-center bg-[#123B45] text-[#83AEB5] p-6 text-center ${className}`}
       >
         <Camera className="w-6 h-6 mb-2 stroke-[1.5]" aria-hidden="true" />
-        <span className="text-xs font-medium tracking-wide text-[#BDD0E2] max-w-[200px]">
+        <span className="text-xs font-medium tracking-wide text-[#B4D3D8] max-w-[200px]">
           {fallbackTitle || alt}
         </span>
       </div>

@@ -49,20 +49,20 @@ export function LightboxModal({
       role="dialog"
       aria-modal="true"
       aria-label={photo.title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1726]/88 backdrop-blur-md p-4 md:p-8"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06181D]/66 backdrop-blur-sm p-4 md:p-8"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto bg-[#162B44] rounded-3xl shadow-[0_32px_90px_-20px_rgba(4,12,22,0.75)]"
+        className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto bg-[#0E3038]/92 backdrop-blur-md rounded-3xl shadow-[0_32px_90px_-20px_rgba(2,12,15,0.78)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-[#C4DCF4]/14">
-          <div className="flex items-center gap-3 min-w-0 text-xs text-[#BDD0E2] font-mono tabular-nums">
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-[#A2E0E8]/14">
+          <div className="flex items-center gap-3 min-w-0 text-xs text-[#B4D3D8] font-mono tabular-nums">
             <span>
               {String(currentIndex + 1).padStart(2, '0')} / {String(totalCount).padStart(2, '0')}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="text-[#F2F7FB] truncate">{photo.category}</span>
+            <span className="text-[#EEF7F8] truncate">{photo.category}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate hidden sm:inline">{photo.date}</span>
           </div>
@@ -74,7 +74,7 @@ export function LightboxModal({
                   type="button"
                   onClick={onPrev}
                   aria-label="Previous photo"
-                  className="p-2 text-[#BDD0E2] hover:text-white hover:bg-[#223F61] rounded-xl transition-colors cursor-pointer"
+                  className="p-2 text-[#B4D3D8] hover:text-white hover:bg-[#174752] rounded-xl transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -82,7 +82,7 @@ export function LightboxModal({
                   type="button"
                   onClick={onNext}
                   aria-label="Next photo"
-                  className="p-2 text-[#BDD0E2] hover:text-white hover:bg-[#223F61] rounded-xl transition-colors cursor-pointer"
+                  className="p-2 text-[#B4D3D8] hover:text-white hover:bg-[#174752] rounded-xl transition-colors cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -102,7 +102,7 @@ export function LightboxModal({
               type="button"
               onClick={onClose}
               aria-label="Close viewer"
-              className="p-2 text-[#F2F7FB] hover:text-white hover:bg-[#223F61] rounded-xl transition-colors cursor-pointer"
+              className="p-2 text-[#EEF7F8] hover:text-white hover:bg-[#174752] rounded-xl transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -110,7 +110,7 @@ export function LightboxModal({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-8 bg-[#112236] flex flex-col justify-between overflow-hidden">
+          <div className="lg:col-span-8 bg-[#0A252C] flex flex-col justify-between overflow-hidden">
             <div className="flex-1 min-h-[280px] sm:min-h-[420px] lg:min-h-[500px] p-4 sm:p-6 flex items-center justify-center">
               <SafeImage
                 src={photo.imageUrl}
@@ -121,7 +121,7 @@ export function LightboxModal({
             </div>
 
             {totalCount > 1 && (
-              <div className="flex items-center gap-3 px-6 py-4 bg-[#14273E]">
+              <div className="flex items-center gap-3 px-6 py-4 bg-[#0C2A32]">
                 <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
                   {photos.map((item, idx) => {
                     const isActive = idx === currentIndex;
@@ -133,7 +133,7 @@ export function LightboxModal({
                         aria-label={`View ${item.title}`}
                         className={`relative h-12 w-18 rounded-xl overflow-hidden shrink-0 cursor-pointer transition-opacity duration-200 ${
                           isActive
-                            ? 'ring-2 ring-[#D63344] opacity-100'
+                            ? 'ring-2 ring-[#D93848] opacity-100'
                             : 'opacity-45 hover:opacity-85'
                         }`}
                       >
@@ -150,45 +150,45 @@ export function LightboxModal({
             )}
           </div>
 
-          <div className="lg:col-span-4 flex flex-col justify-between p-6 md:p-8 bg-[#162B44]">
+          <div className="lg:col-span-4 flex flex-col justify-between p-6 md:p-8 bg-[#0E3038]">
             <div>
-              <p className="text-xs text-[#BDD0E2] mb-2">
+              <p className="text-xs text-[#B4D3D8] mb-2">
                 {photo.location}
-                <span aria-hidden="true" className="mx-1.5 text-[#C4DCF4]/40">·</span>
+                <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/40">·</span>
                 {photo.region}
               </p>
-              <h3 className="text-2xl font-semibold tracking-tight text-[#F2F7FB] mb-4">
+              <h3 className="text-2xl font-semibold tracking-tight text-[#EEF7F8] mb-4">
                 {photo.title}
               </h3>
-              <p className="text-sm leading-relaxed text-[#BDD0E2]">
+              <p className="text-sm leading-relaxed text-[#B4D3D8]">
                 {photo.caption}
               </p>
             </div>
 
-            <div className="mt-8 pt-6 border-t border-[#C4DCF4]/14 space-y-3">
-              <div className="text-xs text-[#BDD0E2]">Exposure &amp; Gear</div>
+            <div className="mt-8 pt-6 border-t border-[#A2E0E8]/14 space-y-3">
+              <div className="text-xs text-[#B4D3D8]">Exposure &amp; Gear</div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
                 <div>
-                  <dt className="text-[#8FA9C2] mb-0.5">Camera</dt>
-                  <dd className="text-[#F2F7FB] font-mono">{photo.exif.camera}</dd>
+                  <dt className="text-[#83AEB5] mb-0.5">Camera</dt>
+                  <dd className="text-[#EEF7F8] font-mono">{photo.exif.camera}</dd>
                 </div>
                 <div>
-                  <dt className="text-[#8FA9C2] mb-0.5">Lens</dt>
-                  <dd className="text-[#F2F7FB] font-mono">{photo.exif.lens}</dd>
+                  <dt className="text-[#83AEB5] mb-0.5">Lens</dt>
+                  <dd className="text-[#EEF7F8] font-mono">{photo.exif.lens}</dd>
                 </div>
                 <div>
-                  <dt className="text-[#8FA9C2] mb-0.5">Aperture</dt>
-                  <dd className="text-[#F2F7FB] font-mono tabular-nums">{photo.exif.aperture}</dd>
+                  <dt className="text-[#83AEB5] mb-0.5">Aperture</dt>
+                  <dd className="text-[#EEF7F8] font-mono tabular-nums">{photo.exif.aperture}</dd>
                 </div>
                 <div>
-                  <dt className="text-[#8FA9C2] mb-0.5">Shutter / ISO</dt>
-                  <dd className="text-[#F2F7FB] font-mono tabular-nums">
+                  <dt className="text-[#83AEB5] mb-0.5">Shutter / ISO</dt>
+                  <dd className="text-[#EEF7F8] font-mono tabular-nums">
                     {photo.exif.shutter} · ISO {photo.exif.iso}
                   </dd>
                 </div>
               </dl>
               {photo.coordinates && (
-                <p className="pt-3 text-[11px] font-mono tabular-nums text-[#8FA9C2]">
+                <p className="pt-3 text-[11px] font-mono tabular-nums text-[#83AEB5]">
                   {photo.coordinates}
                 </p>
               )}

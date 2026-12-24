@@ -148,8 +148,24 @@ export default function App() {
         error && typeof error === 'object' && 'code' in error
           ? String(error.code)
           : '';
-      if (code !== 'auth/popup-closed-by-user') {
-        setAuthMessage('Sign-in was canceled or unavailable.');
+      console.error('Owner sign-in failed:', code, error);
+      if (code === 'auth/popup-closed-by-user') {
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        setAuthMessage(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Authentication.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthMessage('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setAuthMessage('Network error during sign-in. Please check your connection and try again.');
+      } else {
+        setAuthMessage(
+          code
+            ? `Sign-in failed (${code}).`
+            : 'Sign-in was canceled or unavailable.'
+        );
       }
     } finally {
       setSigningIn(false);

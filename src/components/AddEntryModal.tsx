@@ -5,9 +5,11 @@ import type { BuildProject, PhotoCategory, PhotoFrame, ProjectStatus } from '../
 interface AddEntryModalProps {
   isOpen: boolean;
   initialTab?: 'photo' | 'project';
+  editingProject?: BuildProject | null;
   onClose: () => void;
   onAddPhoto: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   onAddProject: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
+  onUpdateProject?: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   nextProjectIndex: number;
 }
 
@@ -64,12 +66,15 @@ function isValidImageUrlInput(url: string): boolean {
 export function AddEntryModal({
   isOpen,
   initialTab = 'photo',
+  editingProject = null,
   onClose,
   onAddPhoto,
   onAddProject,
+  onUpdateProject,
   nextProjectIndex,
 }: AddEntryModalProps) {
-  const [tab, setTab] = useState<'photo' | 'project'>(initialTab);
+  const isEditingProject = Boolean(editingProject);
+  const [tab, setTab] = useState<'photo' | 'project'>(isEditingProject ? 'project' : initialTab);
   const [error, setError] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -90,6 +95,7 @@ export function AddEntryModal({
   const [iso, setIso] = useState('400');
 
   // Project state
+  const [projIndex, setProjIndex] = useState('');
   const [projTitle, setProjTitle] = useState('');
   const [projCategory, setProjCategory] = useState('Chassis & Handling');
   const [projStatus, setProjStatus] = useState<ProjectStatus>('In Progress');
@@ -103,9 +109,34 @@ export function AddEntryModal({
   const [projParts, setProjParts] = useState('');
 
   useEffect(() => {
-    setTab(initialTab);
+    if (!isOpen) return;
     setError('');
-  }, [initialTab, isOpen]);
+    if (editingProject) {
+      setTab('project');
+      setProjIndex(editingProject.index);
+      setProjTitle(editingProject.title);
+      setProjCategory(editingProject.category);
+      setProjStatus(editingProject.status);
+      setProjDate(editingProject.date);
+      setProjHours(editingProject.hours);
+      setProjWeight(editingProject.weightDelta);
+      setProjSummary(editingProject.summary);
+      setProjNotes(editingProject.notes);
+      setProjParts(editingProject.parts.join('\n'));
+    } else {
+      setTab(initialTab);
+      setProjIndex(String(nextProjectIndex).padStart(2, '0'));
+      setProjTitle('');
+      setProjCategory('Chassis & Handling');
+      setProjStatus('In Progress');
+      setProjDate(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+      setProjHours('2.0 hrs');
+      setProjWeight('0.0 kg');
+      setProjSummary('');
+      setProjNotes('');
+      setProjParts('');
+    }
+  }, [initialTab, isOpen, editingProject, nextProjectIndex]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -230,9 +261,12 @@ export function AddEntryModal({
       .filter(Boolean)
       .slice(0, 20);
 
-    const newProject: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'> = {
-      id: `project_${Date.now()}`,
-      index: String(nextProjectIndex).padStart(2, '0').slice(0, 8),
+    const projectPayload: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'> = {
+      id: editingProject ? editingProject.id : `project_${Date.now()}`,
+      index: (
+        projIndex.trim() ||
+        (editingProject ? editingProject.index : String(nextProjectIndex).padStart(2, '0'))
+      ).slice(0, 8),
       title,
       category: (projCategory.trim() || 'Custom Mod').slice(0, 80),
       status: projStatus,
@@ -242,13 +276,17 @@ export function AddEntryModal({
       summary,
       notes: (projNotes.trim() || summary).slice(0, 2000),
       parts: parsedParts.length > 0 ? parsedParts : ['Custom hardware installation'],
-      isCustom: true,
+      isCustom: editingProject ? editingProject.isCustom : true,
     };
 
     setSubmitting(true);
     setError('');
     try {
-      await onAddProject(newProject);
+      if (editingProject && onUpdateProject) {
+        await onUpdateProject(projectPayload);
+      } else {
+        await onAddProject(projectPayload);
+      }
       resetProjectForm();
       onClose();
     } catch {
@@ -265,7 +303,7 @@ export function AddEntryModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Add Entry"
+      aria-label={isEditingProject ? 'Edit Project' : 'Add Entry'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#06181D]/66 backdrop-blur-sm p-4"
       onClick={() => !submitting && onClose()}
     >
@@ -274,7 +312,9 @@ export function AddEntryModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#A2E0E8]/12">
-          <h2 className="text-lg font-semibold text-[#EEF7F8] tracking-tight">Add Entry</h2>
+          <h2 className="text-lg font-semibold text-[#EEF7F8] tracking-tight">
+            {isEditingProject ? 'Edit Project' : 'Add Entry'}
+          </h2>
           <button
             type="button"
             disabled={submitting}
@@ -286,38 +326,40 @@ export function AddEntryModal({
           </button>
         </div>
 
-        <div className="px-6 pt-5">
-          <div className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg border border-[#A2E0E8]/10">
-            <button
-              type="button"
-              onClick={() => {
-                setTab('photo');
-                setError('');
-              }}
-              className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === 'photo'
-                  ? 'bg-[#D93848] text-white'
-                  : 'text-[#B4D3D8] hover:text-white'
-              }`}
-            >
-              Add Photo
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('project');
-                setError('');
-              }}
-              className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === 'project'
-                  ? 'bg-[#D93848] text-white'
-                  : 'text-[#B4D3D8] hover:text-white'
-              }`}
-            >
-              Add Project
-            </button>
+        {!isEditingProject && (
+          <div className="px-6 pt-5">
+            <div className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg border border-[#A2E0E8]/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('photo');
+                  setError('');
+                }}
+                className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  tab === 'photo'
+                    ? 'bg-[#D93848] text-white'
+                    : 'text-[#B4D3D8] hover:text-white'
+                }`}
+              >
+                Add Photo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('project');
+                  setError('');
+                }}
+                className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  tab === 'project'
+                    ? 'bg-[#D93848] text-white'
+                    : 'text-[#B4D3D8] hover:text-white'
+                }`}
+              >
+                Add Project
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {error && (
           <div className="mx-6 mt-4 px-3.5 py-2.5 text-xs text-red-200 bg-red-950/50 border border-red-500/30 rounded-lg">
@@ -575,16 +617,29 @@ export function AddEntryModal({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs text-[#B4D3D8] mb-1.5">Date</label>
-              <input
-                type="text"
-                maxLength={60}
-                value={projDate}
-                onChange={(e) => setProjDate(e.target.value)}
-                placeholder="December 2026"
-                className={inputClass}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Number</label>
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={projIndex}
+                  onChange={(e) => setProjIndex(e.target.value)}
+                  placeholder="01"
+                  className={`${inputClass} font-mono tabular-nums`}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Date</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={projDate}
+                  onChange={(e) => setProjDate(e.target.value)}
+                  placeholder="December 2026"
+                  className={inputClass}
+                />
+              </div>
             </div>
 
             <div>
@@ -638,7 +693,11 @@ export function AddEntryModal({
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
-                {submitting ? 'Saving...' : 'Save Project'}
+                {submitting
+                  ? 'Saving...'
+                  : isEditingProject
+                    ? 'Save Changes'
+                    : 'Save Project'}
               </button>
             </div>
           </form>

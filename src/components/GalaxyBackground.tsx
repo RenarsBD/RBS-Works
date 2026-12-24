@@ -90,6 +90,22 @@ interface PlanetFlyby {
   scaleMax: number;
 }
 
+interface CloseSatellite {
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x1: number;
+  y1: number;
+  startTime: number;
+  duration: number;
+  baseScale: number;
+  tiltAngle: number;
+  driftTilt: number;
+  glintOffset: number;
+  history: { x: number; y: number }[];
+}
+
 const STAR_COLORS = ['#EEF7F8', '#C6EEF2', '#8CDCE5', '#68C2CF'];
 const SPLASH_COLORS = ['#FFFFFF', '#D8F6FA', '#8DE6F0', '#F48791'];
 
@@ -170,6 +186,8 @@ export function GalaxyBackground() {
     let activePlanet: PlanetFlyby | null = null;
     let nextPlanetSpawnTime = performance.now() + 2600;
     let lastThemeIndex = -1;
+    let activeSatellite: CloseSatellite | null = null;
+    let nextSatelliteTime = performance.now() + 120000 + Math.random() * 120000;
 
     const createStars = () => {
       const area = width * height;
@@ -342,7 +360,7 @@ export function GalaxyBackground() {
         thetaStart,
         thetaEnd,
         startTime: now,
-        duration: 15000 + Math.random() * 45000,
+        duration: 30000 + Math.random() * 30000,
         radius,
         axisTilt: (Math.random() - 0.5) * 0.75,
         hasRings,
@@ -357,17 +375,17 @@ export function GalaxyBackground() {
         scaleMin: 0.12 + Math.random() * 0.08,
         scaleMax: 1.25 + Math.random() * 0.28,
       };
-      nextPlanetSpawnTime = now + 10000;
     };
 
     const drawPlanet = (p: PlanetFlyby, progress: number) => {
       const theta = p.thetaStart + (p.thetaEnd - p.thetaStart) * progress;
       const pos = getEllipticPoint(p, theta);
 
-      // Gentle fade in/out over 2.2 seconds regardless of total flyby duration
+      // Gentle fade in/out over 2.2s for the planet; twice as fast (1.1s) for trajectory trail
       const elapsedMs = p.duration * progress;
       const remainingMs = p.duration * (1 - progress);
       const edgeFade = Math.min(1, elapsedMs / 2200, remainingMs / 2200);
+      const trailFade = Math.min(1, elapsedMs / 1100, remainingMs / 1100);
 
       // Perspective depth along the ellipse (1 = closest pass, 0 = far away in deep space)
       const rawDepth = (Math.cos(theta - p.nearAngle) + 1) * 0.5;
@@ -377,11 +395,11 @@ export function GalaxyBackground() {
       const alpha = p.opacity * edgeFade * depthAlpha;
       if (alpha <= 0.01) return;
 
-      // Faint full elliptic orbit guide so the pronounced curve is always legible
+      // Faint full elliptic orbit guide fading out twice as fast
       ctx.save();
       ctx.translate(p.cx, p.cy);
       ctx.rotate(p.tilt);
-      ctx.strokeStyle = `rgba(154, 224, 236, ${(0.085 * edgeFade).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(154, 224, 236, ${(0.085 * trailFade).toFixed(3)})`;
       ctx.lineWidth = 0.85;
       ctx.setLineDash([2, 10]);
       ctx.beginPath();
@@ -390,10 +408,10 @@ export function GalaxyBackground() {
       ctx.setLineDash([]);
       ctx.restore();
 
-      // Brighter dashed trajectory trail behind and slightly ahead of the planet
-      const trailSteps = 64;
-      const trailStart = Math.max(0, progress - 0.55);
-      const trailEnd = Math.min(1, progress + 0.22);
+      // Shorter dashed trajectory trail (half previous span) so it disappears twice as fast
+      const trailSteps = 48;
+      const trailStart = Math.max(0, progress - 0.275);
+      const trailEnd = Math.min(1, progress + 0.11);
       ctx.save();
       ctx.lineWidth = 1.05;
       ctx.setLineDash([4, 7]);
@@ -401,7 +419,7 @@ export function GalaxyBackground() {
       const pEnd = getEllipticPoint(p, p.thetaStart + (p.thetaEnd - p.thetaStart) * trailEnd);
       const pathGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
       pathGrad.addColorStop(0, 'rgba(150, 228, 238, 0)');
-      pathGrad.addColorStop(0.68, `rgba(176, 238, 246, ${(0.28 * edgeFade).toFixed(3)})`);
+      pathGrad.addColorStop(0.68, `rgba(176, 238, 246, ${(0.28 * trailFade).toFixed(3)})`);
       pathGrad.addColorStop(1, 'rgba(150, 228, 238, 0)');
       ctx.strokeStyle = pathGrad;
       ctx.beginPath();
@@ -598,6 +616,316 @@ export function GalaxyBackground() {
       ctx.restore();
     };
 
+    const getSatBezierPoint = (s: CloseSatellite, t: number) => {
+      const inv = 1 - t;
+      return {
+        x: inv * inv * s.x0 + 2 * inv * t * s.cx + t * t * s.x1,
+        y: inv * inv * s.y0 + 2 * inv * t * s.cy + t * t * s.y1,
+      };
+    };
+
+    const spawnCloseSatellite = (now: number) => {
+      // Origin deep in the starfield (slightly off-center)
+      const originX = width * (0.34 + Math.random() * 0.32);
+      const originY = height * (0.28 + Math.random() * 0.3);
+
+      // Near-miss corner direction so it rushes right at the viewer and veers narrowly past
+      const sideX = Math.random() < 0.5 ? -1 : 1;
+      const sideY = Math.random() < 0.5 ? -1 : 1;
+      const exitX = width * 0.5 + sideX * width * (0.58 + Math.random() * 0.18);
+      const exitY = height * 0.5 + sideY * height * (0.42 + Math.random() * 0.18);
+
+      activeSatellite = {
+        x0: originX,
+        y0: originY,
+        cx: width * (0.42 + Math.random() * 0.16),
+        cy: height * (0.42 + Math.random() * 0.16),
+        x1: exitX,
+        y1: exitY,
+        startTime: now,
+        duration: 9200 + Math.random() * 2200,
+        baseScale: 0.95 + Math.random() * 0.18,
+        tiltAngle: (Math.random() < 0.5 ? 1 : -1) * (0.12 + Math.random() * 0.24),
+        driftTilt: (Math.random() < 0.5 ? 1 : -1) * 0.26,
+        glintOffset: Math.random() * Math.PI * 2,
+        history: [],
+      };
+      nextSatelliteTime = now + 120000 + Math.random() * 120000;
+    };
+
+    const drawCloseSatellite = (s: CloseSatellite, progress: number, time: number) => {
+      // True exponential depth approach so the satellite feels like rushing toward the camera
+      const zStart = 12.0;
+      const zEnd = 0.26;
+      const z = zStart * Math.pow(zEnd / zStart, progress);
+      const invZ = 1 / z;
+      const perspT = (invZ - 1 / zStart) / (1 / zEnd - 1 / zStart);
+
+      // Move slowly from deep origin first, then veer dramatically past the viewer at the last moment
+      const pathT = Math.pow(perspT, 0.72);
+      const pos = getSatBezierPoint(s, pathT);
+
+      // Surge from tiny distant pinpoint (0.06×) up to huge close pass (~4.4×)
+      const depthScale = s.baseScale * (0.06 + perspT * 4.35);
+
+      // Soft fade-in from deep space and quick sweep-out right as it clears past the viewer
+      const fadeIn = Math.min(1, progress * 7);
+      const fadeOut = progress > 0.88 ? Math.max(0, 1 - (progress - 0.88) / 0.12) : 1;
+      const depthAlpha = 0.35 + Math.min(1, perspT * 2.2) * 0.62;
+      const alpha = fadeIn * fadeOut * depthAlpha;
+      if (alpha <= 0.01) return;
+
+      // Subtle converging approach trail from its deep-space origin
+      const tailStart = {
+        x: s.x0 + (pos.x - s.x0) * 0.22,
+        y: s.y0 + (pos.y - s.y0) * 0.22,
+      };
+      const trailGrad = ctx.createLinearGradient(tailStart.x, tailStart.y, pos.x, pos.y);
+      trailGrad.addColorStop(0, 'rgba(154, 224, 236, 0)');
+      trailGrad.addColorStop(1, `rgba(182, 240, 248, ${(0.28 * alpha).toFixed(3)})`);
+      ctx.save();
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = 0.75 + perspT * 1.8;
+      ctx.setLineDash([4, 8]);
+      ctx.beginPath();
+      ctx.moveTo(tailStart.x, tailStart.y);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(s.tiltAngle + s.driftTilt * Math.pow(progress, 1.8));
+      ctx.scale(depthScale, depthScale);
+      ctx.globalAlpha = alpha;
+
+      // Subtle atmospheric backlight halo behind the satellite body
+      const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, 56);
+      aura.addColorStop(0, 'rgba(130, 222, 236, 0.14)');
+      aura.addColorStop(1, 'rgba(10, 37, 44, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Articulated truss booms connecting central bus to dual solar wings
+      ctx.strokeStyle = 'rgba(202, 236, 242, 0.78)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-76, -3.5);
+      ctx.lineTo(76, -3.5);
+      ctx.moveTo(-76, 3.5);
+      ctx.lineTo(76, 3.5);
+      ctx.stroke();
+
+      // Diagonal truss cross-bracing between booms
+      ctx.strokeStyle = 'rgba(154, 212, 222, 0.52)';
+      ctx.lineWidth = 0.7;
+      for (const side of [-1, 1]) {
+        for (let bx = 14; bx <= 62; bx += 12) {
+          ctx.beginPath();
+          ctx.moveTo(side * bx, -3.5);
+          ctx.lineTo(side * (bx + 6), 3.5);
+          ctx.lineTo(side * (bx + 12), -3.5);
+          ctx.stroke();
+        }
+      }
+
+      // Detailed photovoltaic solar wing helper with sweeping sunlight reflection
+      const sheenShift = ((progress * 2.2 + 0.2) % 1) * 1.4 - 0.2;
+      const drawSolarWing = (xStart: number, wingW: number, wingH: number) => {
+        ctx.save();
+        const panelGrad = ctx.createLinearGradient(xStart, -wingH / 2, xStart + wingW, wingH / 2);
+        panelGrad.addColorStop(0, '#0E3542');
+        panelGrad.addColorStop(0.5, '#1F6C80');
+        panelGrad.addColorStop(1, '#0F3B4A');
+        ctx.fillStyle = panelGrad;
+        ctx.fillRect(xStart, -wingH / 2, wingW, wingH);
+
+        // Moving sunlight specular band across the solar cells
+        ctx.beginPath();
+        ctx.rect(xStart, -wingH / 2, wingW, wingH);
+        ctx.clip();
+        const sx = xStart + wingW * sheenShift;
+        const sheen = ctx.createLinearGradient(sx - 10, -wingH / 2, sx + 10, wingH / 2);
+        sheen.addColorStop(0, 'rgba(210, 248, 255, 0)');
+        sheen.addColorStop(0.5, 'rgba(210, 248, 255, 0.3)');
+        sheen.addColorStop(1, 'rgba(210, 248, 255, 0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(xStart, -wingH / 2, wingW, wingH);
+
+        // Fine photovoltaic cell grid
+        ctx.strokeStyle = 'rgba(138, 224, 238, 0.36)';
+        ctx.lineWidth = 0.55;
+        for (let gx = xStart + 6; gx < xStart + wingW; gx += 6) {
+          ctx.beginPath();
+          ctx.moveTo(gx, -wingH / 2);
+          ctx.lineTo(gx, wingH / 2);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(xStart, 0);
+        ctx.lineTo(xStart + wingW, 0);
+        ctx.stroke();
+        ctx.restore();
+
+        // Crisp aluminum outer frame
+        ctx.strokeStyle = 'rgba(188, 238, 246, 0.85)';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(xStart, -wingH / 2, wingW, wingH);
+      };
+
+      // Left & right twin solar wing pairs
+      drawSolarWing(-76, 26, 20);
+      drawSolarWing(-46, 26, 20);
+      drawSolarWing(20, 26, 20);
+      drawSolarWing(50, 26, 20);
+
+      // Wingtip marker lights (subtle cyan + warm white)
+      const tipBlink = Math.sin(time * 0.005 + s.glintOffset) > 0.35;
+      if (tipBlink) {
+        ctx.fillStyle = '#9BF0FA';
+        ctx.beginPath();
+        ctx.arc(-76, -10, 1.4, 0, Math.PI * 2);
+        ctx.arc(76, 10, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Top high-gain parabolic dish antenna + pulsing telemetry signal arcs
+      ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, -13);
+      ctx.lineTo(0, -21);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(0, -24);
+      const dishGrad = ctx.createLinearGradient(-12, -5, 12, 5);
+      dishGrad.addColorStop(0, '#F0FAFC');
+      dishGrad.addColorStop(0.55, '#9BC6D0');
+      dishGrad.addColorStop(1, '#315E6B');
+      ctx.fillStyle = dishGrad;
+      ctx.strokeStyle = 'rgba(232, 250, 252, 0.82)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 4.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Feed horn tripod above dish
+      ctx.strokeStyle = 'rgba(210, 240, 246, 0.78)';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(-7, 0);
+      ctx.lineTo(0, -9);
+      ctx.lineTo(7, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, -9, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle periodic radio ping ring from the feed horn
+      const pingCycle = ((time * 0.00075 + s.glintOffset) % 1);
+      if (pingCycle < 0.7) {
+        const pingR = 3 + pingCycle * 22;
+        const pingAlpha = (1 - pingCycle / 0.7) * 0.42;
+        ctx.strokeStyle = `rgba(148, 236, 246, ${pingAlpha.toFixed(3)})`;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(0, -9, pingR, Math.PI * 1.18, Math.PI * 1.82);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Lower optical/lidar telescope barrel
+      ctx.fillStyle = '#25525E';
+      ctx.strokeStyle = 'rgba(182, 232, 240, 0.72)';
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(-5.5, 11, 11, 9);
+      ctx.strokeRect(-5.5, 11, 11, 9);
+
+      // Coated dark glass lens aperture with crisp glint
+      ctx.fillStyle = '#091F26';
+      ctx.beginPath();
+      ctx.ellipse(0, 20, 5.2, 1.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 226, 240, 0.65)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      ctx.fillStyle = '#9CEEF8';
+      ctx.beginPath();
+      ctx.arc(-1.8, 19.6, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Central main satellite bus (gold MLI foil wrapped with titanium structural bands)
+      const busGrad = ctx.createLinearGradient(-15, -13, 15, 13);
+      busGrad.addColorStop(0, '#FAE2B4');
+      busGrad.addColorStop(0.38, '#D09955');
+      busGrad.addColorStop(0.72, '#8A5D2A');
+      busGrad.addColorStop(1, '#4A3015');
+      ctx.fillStyle = busGrad;
+      ctx.strokeStyle = 'rgba(255, 240, 210, 0.75)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.roundRect(-14, -12, 28, 24, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brushed titanium cross-ribs & foil texture facets
+      ctx.strokeStyle = 'rgba(255, 246, 222, 0.35)';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(-14, -4);
+      ctx.lineTo(14, -4);
+      ctx.moveTo(-14, 4);
+      ctx.lineTo(14, 4);
+      ctx.moveTo(-4, -12);
+      ctx.lineTo(-4, 12);
+      ctx.moveTo(4, -12);
+      ctx.lineTo(4, 12);
+      ctx.stroke();
+
+      // Titanium side radiator plates
+      ctx.fillStyle = '#DCEEF2';
+      ctx.fillRect(-17.5, -7, 3.5, 14);
+      ctx.fillRect(14, -7, 3.5, 14);
+
+      // Pulsing coral-red navigation strobe beacon on front corner
+      const strobe = (Math.sin(time * 0.0065 + s.glintOffset) + 1) * 0.5;
+      if (strobe > 0.55) {
+        const sGlow = ctx.createRadialGradient(9.5, -8, 0, 9.5, -8, 9);
+        sGlow.addColorStop(0, 'rgba(244, 135, 145, 0.95)');
+        sGlow.addColorStop(0.4, 'rgba(244, 135, 145, 0.35)');
+        sGlow.addColorStop(1, 'rgba(244, 135, 145, 0)');
+        ctx.fillStyle = sGlow;
+        ctx.beginPath();
+        ctx.arc(9.5, -8, 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFF0F2';
+        ctx.beginPath();
+        ctx.arc(9.5, -8, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crisp specular star-glint on sunlit bus corner
+      const glintStrength = Math.pow(Math.max(0, Math.sin(time * 0.002 + s.glintOffset)), 8);
+      if (glintStrength > 0.2) {
+        const g = ctx.createRadialGradient(-9, -9, 0, -9, -9, 14 * glintStrength);
+        g.addColorStop(0, `rgba(255, 255, 255, ${(0.85 * glintStrength).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(-9, -9, 14 * glintStrength, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    };
+
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = window.innerWidth;
@@ -697,6 +1025,11 @@ export function GalaxyBackground() {
         if (activePlanet === null && time >= nextPlanetSpawnTime) {
           spawnPlanet(time);
         }
+
+        // Periodically trigger a close-up satellite flyby
+        if (activeSatellite === null && time >= nextSatelliteTime) {
+          spawnCloseSatellite(time);
+        }
       }
 
       // Draw constellation connection lines
@@ -774,8 +1107,20 @@ export function GalaxyBackground() {
         const progress = elapsed / activePlanet.duration;
         if (progress >= 1) {
           activePlanet = null;
+          nextPlanetSpawnTime = time + 15000 + Math.random() * 15000;
         } else if (progress >= 0) {
           drawPlanet(activePlanet, progress);
+        }
+      }
+
+      // Draw close-up orbital satellite flyby in the foreground
+      if (!prefersReduced && activeSatellite !== null) {
+        const elapsed = time - activeSatellite.startTime;
+        const progress = elapsed / activeSatellite.duration;
+        if (progress >= 1) {
+          activeSatellite = null;
+        } else if (progress >= 0) {
+          drawCloseSatellite(activeSatellite, progress, time);
         }
       }
 

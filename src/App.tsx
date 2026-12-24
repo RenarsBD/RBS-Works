@@ -9,9 +9,10 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
-import { ArrowRight, ArrowUpRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   BIKE_SPECS,
   CAMERA_SPECS,
@@ -49,6 +50,7 @@ export default function App() {
   const [expandedProjectId, setExpandedProjectId] = useState<string>(INITIAL_PROJECTS[0].id);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<'photo' | 'project'>('photo');
+  const [editingProject, setEditingProject] = useState<BuildProject | null>(null);
 
   const isOwner = authReady && isOwnerUser(currentUser);
 
@@ -122,7 +124,15 @@ export default function App() {
   }, []);
 
   const allPhotos = useMemo(() => [...cloudPhotos, ...INITIAL_PHOTOS], [cloudPhotos]);
-  const allProjects = useMemo(() => [...INITIAL_PROJECTS, ...cloudProjects], [cloudProjects]);
+  const allProjects = useMemo(() => {
+    const cloudMap = new Map(cloudProjects.map((project) => [project.id, project]));
+    const initialIds = new Set(INITIAL_PROJECTS.map((project) => project.id));
+    const mergedInitial = INITIAL_PROJECTS.map((project) => cloudMap.get(project.id) ?? project);
+    const extraCloud = cloudProjects
+      .filter((project) => !initialIds.has(project.id))
+      .sort((a, b) => a.index.localeCompare(b.index));
+    return [...mergedInitial, ...extraCloud];
+  }, [cloudProjects]);
 
   const filteredPhotos = useMemo(() => {
     if (activeCategory === 'All') return allPhotos;
@@ -174,13 +184,22 @@ export default function App() {
 
   const handleOwnerSignOut = async () => {
     setAuthMessage('');
+    setEditingProject(null);
     setModalOpen(false);
     await signOutOwner();
   };
 
   const handleOpenAddModal = (tab: 'photo' | 'project') => {
     if (!isOwner) return;
+    setEditingProject(null);
     setModalInitialTab(tab);
+    setModalOpen(true);
+  };
+
+  const handleOpenEditProject = (project: BuildProject) => {
+    if (!isOwner) return;
+    setEditingProject(project);
+    setModalInitialTab('project');
     setModalOpen(true);
   };
 
@@ -261,6 +280,69 @@ export default function App() {
       setExpandedProjectId(project.id);
       const projectsEl = document.getElementById('projects');
       projectsEl?.scrollIntoView({ behavior: 'smooth' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
+    }
+  };
+
+  const handleUpdateProject = async (
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const existingCloud = cloudProjects.find((item) => item.id === project.id);
+    if (existingCloud) {
+      const updates = {
+        index: project.index,
+        title: project.title,
+        category: project.category,
+        status: project.status,
+        date: project.date,
+        hours: project.hours,
+        weightDelta: project.weightDelta,
+        summary: project.summary,
+        notes: project.notes,
+        parts: project.parts,
+      };
+      try {
+        await updateDoc(doc(db, 'projects', project.id), updates);
+        setCloudProjects((prev) =>
+          prev.map((item) =>
+            item.id === project.id ? { ...item, ...updates, isCustom: true } : item
+          )
+        );
+        setExpandedProjectId(project.id);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `projects/${project.id}`);
+      }
+      return;
+    }
+
+    // Persist edited built-in project as a Firestore override using the same ID
+    const payload = {
+      id: project.id,
+      index: project.index,
+      title: project.title,
+      category: project.category,
+      status: project.status,
+      date: project.date,
+      hours: project.hours,
+      weightDelta: project.weightDelta,
+      summary: project.summary,
+      notes: project.notes,
+      parts: project.parts,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'projects', project.id), payload);
+      setCloudProjects((prev) => [
+        ...prev,
+        { ...project, isPublic: true, authorId: currentUser.uid, isCustom: true },
+      ]);
+      setExpandedProjectId(project.id);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
     }
@@ -696,8 +778,8 @@ export default function App() {
                           <div>
                             <p className="text-xs text-[#83AEB5] mb-2">Parts &amp; Steps</p>
                             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-[#CCE4E8]">
-                              {project.parts.map((part) => (
-                                <li key={part} className="flex items-start gap-2">
+                              {project.parts.map((part, idx) => (
+                                <li key={`${part}-${idx}`} className="flex items-start gap-2">
                                   <span
                                     aria-hidden="true"
                                     className="text-[#D93848] mt-0.5 select-none"
@@ -710,16 +792,28 @@ export default function App() {
                             </ul>
                           </div>
 
-                          {isOwner && project.isCustom && (
-                            <div className="pt-2">
+                          {isOwner && (
+                            <div className="pt-2 flex flex-wrap items-center gap-5">
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteCustomProject(project.id)}
-                                className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5] hover:text-red-200 cursor-pointer"
+                                onClick={() => handleOpenEditProject(project)}
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#EEF7F8] hover:text-[#F48791] transition-colors cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                Remove custom project
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                Edit project
                               </button>
+                              {project.isCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteCustomProject(project.id)}
+                                  className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5] hover:text-red-200 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {INITIAL_PROJECTS.some((item) => item.id === project.id)
+                                    ? 'Reset to default'
+                                    : 'Remove custom project'}
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -853,9 +947,14 @@ export default function App() {
         <AddEntryModal
           isOpen={modalOpen}
           initialTab={modalInitialTab}
-          onClose={() => setModalOpen(false)}
+          editingProject={editingProject}
+          onClose={() => {
+            setModalOpen(false);
+            setEditingProject(null);
+          }}
           onAddPhoto={handleAddPhoto}
           onAddProject={handleAddProject}
+          onUpdateProject={handleUpdateProject}
           nextProjectIndex={allProjects.length + 1}
         />
       )}

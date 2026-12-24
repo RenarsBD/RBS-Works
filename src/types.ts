@@ -23,6 +23,9 @@ export interface PhotoFrame {
   exif: CameraExif;
   coordinates?: string;
   isCustom?: boolean;
+  isPublic?: boolean;
+  authorId?: string;
+  createdAt?: unknown;
 }
 
 export type ProjectStatus = 'Completed' | 'Installed' | 'In Progress';
@@ -40,6 +43,9 @@ export interface BuildProject {
   notes: string;
   parts: string[];
   isCustom?: boolean;
+  isPublic?: boolean;
+  authorId?: string;
+  createdAt?: unknown;
 }
 
 export interface RidingRoute {

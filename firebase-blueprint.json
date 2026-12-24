@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "PhotoFrame": {
+      "title": "PhotoFrame",
+      "description": "A motorcycle photograph published to the CB1000R Journal gallery by the site owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Short display title for the photograph."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Alpine", "Urban", "Coast", "Forest", "Detail"],
+          "description": "Location or subject category."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Specific shooting spot."
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Broader area or region."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Month and year the photo was taken."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 650000,
+          "pattern": "^(https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "HTTPS image URL or compressed base64 image data URI."
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Accessible alternative text."
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200,
+          "description": "Rider field notes about the photograph."
+        },
+        "coordinates": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional GPS coordinates text."
+        },
+        "exif": {
+          "type": "object",
+          "description": "Camera settings metadata."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true for published public gallery frames."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner who created this entry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "location",
+        "region",
+        "date",
+        "imageUrl",
+        "alt",
+        "caption",
+        "exif",
+        "isPublic",
+        "authorId",
+        "createdAt"
+      ]
+    },
+    "BuildProject": {
+      "title": "BuildProject",
+      "description": "A Honda CB1000R modification or garage project published by the site owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "index": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "description": "Display sequence index (e.g., 05)."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Project title."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Project discipline or subsystem."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Completed", "Installed", "In Progress"],
+          "description": "Current project state."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Month and year logged."
+        },
+        "hours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Time spent in the garage."
+        },
+        "weightDelta": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Approximate weight change."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "One-line project overview."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Detailed workshop notes."
+        },
+        "parts": {
+          "type": "array",
+          "description": "Bounded list of parts and steps (1 to 20 entries)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true for published public build projects."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner who created this project."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation."
+        }
+      },
+      "required": [
+        "id",
+        "index",
+        "title",
+        "category",
+        "status",
+        "date",
+        "hours",
+        "weightDelta",
+        "summary",
+        "notes",
+        "parts",
+        "isPublic",
+        "authorId",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/PhotoFrame" },
+      "description": "Published gallery photos viewable by all visitors; writable strictly by the verified owner account."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/BuildProject" },
+      "description": "Published CB1000R build projects viewable by all visitors; writable strictly by the verified owner account."
+    }
+  }
+}

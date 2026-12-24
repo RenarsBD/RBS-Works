@@ -1,0 +1,222 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'renars.briksdravnieks@gmail.com';
+    }
+
+    function isValidImageUrl(url) {
+      return url is string
+        && url.size() >= 1
+        && url.size() <= 650000
+        && (
+          url.matches('^https://[^\\s]+$')
+          || url.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        );
+    }
+
+    function isValidExif(exif) {
+      return exif is map
+        && exif.keys().hasAll(['camera', 'lens', 'aperture', 'shutter', 'iso'])
+        && exif.keys().hasOnly(['camera', 'lens', 'aperture', 'shutter', 'iso'])
+        && exif.camera is string && exif.camera.size() >= 1 && exif.camera.size() <= 80
+        && exif.lens is string && exif.lens.size() >= 1 && exif.lens.size() <= 80
+        && exif.aperture is string && exif.aperture.size() >= 1 && exif.aperture.size() <= 24
+        && exif.shutter is string && exif.shutter.size() >= 1 && exif.shutter.size() <= 24
+        && exif.iso is string && exif.iso.size() >= 1 && exif.iso.size() <= 24;
+    }
+
+    function isValidPhoto(data, docId) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'title',
+          'category',
+          'location',
+          'region',
+          'date',
+          'imageUrl',
+          'alt',
+          'caption',
+          'exif',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'category',
+          'location',
+          'region',
+          'date',
+          'imageUrl',
+          'alt',
+          'caption',
+          'coordinates',
+          'exif',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category in ['Alpine', 'Urban', 'Coast', 'Forest', 'Detail']
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
+        && data.region is string && data.region.size() >= 1 && data.region.size() <= 120
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
+        && isValidImageUrl(data.imageUrl)
+        && data.alt is string && data.alt.size() >= 1 && data.alt.size() <= 240
+        && data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 1200
+        && (!('coordinates' in data) || (data.coordinates is string && data.coordinates.size() <= 80))
+        && isValidExif(data.exif)
+        && data.isPublic is bool && data.isPublic == true
+        && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProject(data, docId) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'index',
+          'title',
+          'category',
+          'status',
+          'date',
+          'hours',
+          'weightDelta',
+          'summary',
+          'notes',
+          'parts',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'index',
+          'title',
+          'category',
+          'status',
+          'date',
+          'hours',
+          'weightDelta',
+          'summary',
+          'notes',
+          'parts',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.index is string && data.index.size() >= 1 && data.index.size() <= 8
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.status is string && data.status in ['Completed', 'Installed', 'In Progress']
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
+        && data.hours is string && data.hours.size() >= 1 && data.hours.size() <= 30
+        && data.weightDelta is string && data.weightDelta.size() >= 1 && data.weightDelta.size() <= 30
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 2000
+        && data.parts is list && data.parts.size() >= 1 && data.parts.size() <= 20 && data.parts[0] is string
+        && data.isPublic is bool && data.isPublic == true
+        && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    match /photos/{photoId} {
+      // Public read-only published gallery (zero PII)
+      allow get: if isValidId(photoId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+
+      // Owner-only mutations
+      allow create: if isVerifiedOwner()
+        && isValidId(photoId)
+        && isValidPhoto(incoming(), photoId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidId(photoId)
+        && isValidPhoto(incoming(), photoId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'category',
+          'location',
+          'region',
+          'date',
+          'imageUrl',
+          'alt',
+          'caption',
+          'coordinates',
+          'exif'
+        ]);
+
+      allow delete: if isVerifiedOwner()
+        && isValidId(photoId);
+    }
+
+    match /projects/{projectId} {
+      // Public read-only published build log (zero PII)
+      allow get: if isValidId(projectId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+
+      // Owner-only mutations
+      allow create: if isVerifiedOwner()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'index',
+          'title',
+          'category',
+          'status',
+          'date',
+          'hours',
+          'weightDelta',
+          'summary',
+          'notes',
+          'parts'
+        ]);
+
+      allow delete: if isVerifiedOwner()
+        && isValidId(projectId);
+    }
+  }
+}

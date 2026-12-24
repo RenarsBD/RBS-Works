@@ -1,4 +1,16 @@
 import { useState, useEffect, useMemo } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { ArrowRight, ArrowUpRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
   BIKE_SPECS,
@@ -11,55 +23,106 @@ import {
   RIDING_ROUTES,
 } from './data/archive';
 import type { BuildProject, PhotoCategory, PhotoFrame } from './types';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  isOwnerUser,
+  signInOwnerWithGoogle,
+  signOutOwner,
+} from './lib/firebase';
 import { SafeImage } from './components/SafeImage';
 import { LightboxModal } from './components/LightboxModal';
 import { AddEntryModal } from './components/AddEntryModal';
 
-const STORAGE_PHOTOS_KEY = 'cb1000r_custom_photos_v1';
-const STORAGE_PROJECTS_KEY = 'cb1000r_custom_projects_v1';
-
-function loadStoredArray<T>(key: string): T[] {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 export default function App() {
-  const [customPhotos, setCustomPhotos] = useState<PhotoFrame[]>(() =>
-    loadStoredArray<PhotoFrame>(STORAGE_PHOTOS_KEY)
-  );
-  const [customProjects, setCustomProjects] = useState<BuildProject[]>(() =>
-    loadStoredArray<BuildProject>(STORAGE_PROJECTS_KEY)
-  );
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authMessage, setAuthMessage] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  const [cloudPhotos, setCloudPhotos] = useState<PhotoFrame[]>([]);
+  const [cloudProjects, setCloudProjects] = useState<BuildProject[]>([]);
   const [activeCategory, setActiveCategory] = useState<'All' | PhotoCategory>('All');
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [expandedProjectId, setExpandedProjectId] = useState<string>(INITIAL_PROJECTS[0].id);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<'photo' | 'project'>('photo');
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_PHOTOS_KEY, JSON.stringify(customPhotos));
-    } catch {
-      // Ignore storage quota errors silently
-    }
-  }, [customPhotos]);
+  const isOwner = authReady && isOwnerUser(currentUser);
 
+  // Subscribe to Firebase Auth state
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(customProjects));
-    } catch {
-      // Ignore storage quota errors silently
-    }
-  }, [customProjects]);
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
 
-  const allPhotos = useMemo(() => [...customPhotos, ...INITIAL_PHOTOS], [customPhotos]);
-  const allProjects = useMemo(() => [...INITIAL_PROJECTS, ...customProjects], [customProjects]);
+  // Load published shared gallery photos and build projects once from Firestore
+  useEffect(() => {
+    let active = true;
+
+    async function loadSharedArchive() {
+      try {
+        const photosQuery = query(
+          collection(db, 'photos'),
+          where('isPublic', '==', true),
+          limit(100)
+        );
+        const photosSnap = await getDocs(photosQuery);
+        if (active) {
+          const loadedPhotos: PhotoFrame[] = photosSnap.docs
+            .map((snapshot) => {
+              const data = snapshot.data() as PhotoFrame;
+              return { ...data, id: snapshot.id, isCustom: true };
+            })
+            .sort((a, b) => b.id.localeCompare(a.id));
+          setCloudPhotos(loadedPhotos);
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'photos');
+        } catch {
+          // Leave built-in photos visible if offline or rules still propagating
+        }
+      }
+
+      try {
+        const projectsQuery = query(
+          collection(db, 'projects'),
+          where('isPublic', '==', true),
+          limit(100)
+        );
+        const projectsSnap = await getDocs(projectsQuery);
+        if (active) {
+          const loadedProjects: BuildProject[] = projectsSnap.docs
+            .map((snapshot) => {
+              const data = snapshot.data() as BuildProject;
+              return { ...data, id: snapshot.id, isCustom: true };
+            })
+            .sort((a, b) => a.index.localeCompare(b.index));
+          setCloudProjects(loadedProjects);
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'projects');
+        } catch {
+          // Leave built-in projects visible if offline or rules still propagating
+        }
+      }
+    }
+
+    void loadSharedArchive();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allPhotos = useMemo(() => [...cloudPhotos, ...INITIAL_PHOTOS], [cloudPhotos]);
+  const allProjects = useMemo(() => [...INITIAL_PROJECTS, ...cloudProjects], [cloudProjects]);
 
   const filteredPhotos = useMemo(() => {
     if (activeCategory === 'All') return allPhotos;
@@ -71,34 +134,132 @@ export default function App() {
       ? filteredPhotos[lightboxIndex]
       : null;
 
+  const handleOwnerSignIn = async () => {
+    setSigningIn(true);
+    setAuthMessage('');
+    try {
+      const user = await signInOwnerWithGoogle();
+      if (!isOwnerUser(user)) {
+        await signOutOwner();
+        setAuthMessage('Only the site owner can edit entries.');
+      }
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String(error.code)
+          : '';
+      if (code !== 'auth/popup-closed-by-user') {
+        setAuthMessage('Sign-in was canceled or unavailable.');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleOwnerSignOut = async () => {
+    setAuthMessage('');
+    setModalOpen(false);
+    await signOutOwner();
+  };
+
   const handleOpenAddModal = (tab: 'photo' | 'project') => {
+    if (!isOwner) return;
     setModalInitialTab(tab);
     setModalOpen(true);
   };
 
-  const handleAddPhoto = (photo: PhotoFrame) => {
-    setCustomPhotos((prev) => [photo, ...prev]);
-    setActiveCategory('All');
-    const galleryEl = document.getElementById('gallery');
-    galleryEl?.scrollIntoView({ behavior: 'smooth' });
+  const handleAddPhoto = async (
+    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const payload = {
+      id: photo.id,
+      title: photo.title,
+      category: photo.category,
+      location: photo.location,
+      region: photo.region,
+      date: photo.date,
+      imageUrl: photo.imageUrl,
+      alt: photo.alt,
+      caption: photo.caption,
+      exif: photo.exif,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'photos', photo.id), payload);
+      setCloudPhotos((prev) => [
+        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        ...prev,
+      ]);
+      setActiveCategory('All');
+      const galleryEl = document.getElementById('gallery');
+      galleryEl?.scrollIntoView({ behavior: 'smooth' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `photos/${photo.id}`);
+    }
   };
 
-  const handleDeleteCustomPhoto = (id: string) => {
-    setCustomPhotos((prev) => prev.filter((item) => item.id !== id));
-    setLightboxIndex(null);
+  const handleDeleteCustomPhoto = async (id: string) => {
+    if (!isOwner) return;
+    try {
+      await deleteDoc(doc(db, 'photos', id));
+      setCloudPhotos((prev) => prev.filter((item) => item.id !== id));
+      setLightboxIndex(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `photos/${id}`);
+    }
   };
 
-  const handleAddProject = (project: BuildProject) => {
-    setCustomProjects((prev) => [...prev, project]);
-    setExpandedProjectId(project.id);
-    const projectsEl = document.getElementById('projects');
-    projectsEl?.scrollIntoView({ behavior: 'smooth' });
+  const handleAddProject = async (
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const payload = {
+      id: project.id,
+      index: project.index,
+      title: project.title,
+      category: project.category,
+      status: project.status,
+      date: project.date,
+      hours: project.hours,
+      weightDelta: project.weightDelta,
+      summary: project.summary,
+      notes: project.notes,
+      parts: project.parts,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'projects', project.id), payload);
+      setCloudProjects((prev) => [
+        ...prev,
+        { ...project, isPublic: true, authorId: currentUser.uid, isCustom: true },
+      ]);
+      setExpandedProjectId(project.id);
+      const projectsEl = document.getElementById('projects');
+      projectsEl?.scrollIntoView({ behavior: 'smooth' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
+    }
   };
 
-  const handleDeleteCustomProject = (id: string) => {
-    setCustomProjects((prev) => prev.filter((item) => item.id !== id));
-    if (expandedProjectId === id) {
-      setExpandedProjectId(INITIAL_PROJECTS[0].id);
+  const handleDeleteCustomProject = async (id: string) => {
+    if (!isOwner) return;
+    try {
+      await deleteDoc(doc(db, 'projects', id));
+      setCloudProjects((prev) => prev.filter((item) => item.id !== id));
+      if (expandedProjectId === id) {
+        setExpandedProjectId(INITIAL_PROJECTS[0].id);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
     }
   };
 
@@ -110,7 +271,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#112236] text-[#F2F7FB] flex flex-col">
-      {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
+      {/* Top Bar: Clean wordmark, 4 links, and owner-only Add Entry action */}
       <header className="sticky top-0 z-40 bg-[#112236]/88 backdrop-blur-md border-b border-[#C4DCF4]/14">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
           <a
@@ -150,14 +311,25 @@ export default function App() {
             </a>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => handleOpenAddModal('photo')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D63344]"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Add Entry
-          </button>
+          <div className="flex items-center shrink-0 min-w-[100px] justify-end">
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => handleOpenAddModal('photo')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D63344]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Add Entry
+              </button>
+            ) : (
+              <a
+                href="#gallery"
+                className="text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                View Gallery
+              </a>
+            )}
+          </div>
         </div>
       </header>
 
@@ -312,19 +484,21 @@ export default function App() {
               <p className="text-sm text-[#BDD0E2] mb-4">
                 No frames in {activeCategory} yet.
               </p>
-              <button
-                type="button"
-                onClick={() => handleOpenAddModal('photo')}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer"
-              >
-                Add First Photo
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenAddModal('photo')}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer"
+                >
+                  Add First Photo
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
               {filteredPhotos.map((photo, index) => {
                 let colSpanClass = 'md:col-span-6';
-                if (activeCategory === 'All' && index < 6) {
+                if (activeCategory === 'All' && index < 6 && cloudPhotos.length === 0) {
                   const rowPatterns = [
                     'md:col-span-7',
                     'md:col-span-5',
@@ -334,6 +508,16 @@ export default function App() {
                     'md:col-span-5',
                   ];
                   colSpanClass = rowPatterns[index];
+                } else if (activeCategory === 'All' && index >= cloudPhotos.length && index < cloudPhotos.length + 6) {
+                  const rowPatterns = [
+                    'md:col-span-7',
+                    'md:col-span-5',
+                    'md:col-span-5',
+                    'md:col-span-7',
+                    'md:col-span-7',
+                    'md:col-span-5',
+                  ];
+                  colSpanClass = rowPatterns[index - cloudPhotos.length];
                 }
                 const isEngineDetail = photo.id === 'engine-study';
                 return (
@@ -400,13 +584,15 @@ export default function App() {
                   weight reduction, and responsive backroad damping.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleOpenAddModal('project')}
-                className="self-start sm:self-auto px-4 py-2 text-xs font-medium text-[#F2F7FB] bg-[#203B5C] hover:bg-[#2A4B72] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Log Project
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenAddModal('project')}
+                  className="self-start sm:self-auto px-4 py-2 text-xs font-medium text-[#F2F7FB] bg-[#203B5C] hover:bg-[#2A4B72] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Log Project
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
@@ -520,11 +706,11 @@ export default function App() {
                             </ul>
                           </div>
 
-                          {project.isCustom && (
+                          {isOwner && project.isCustom && (
                             <div className="pt-2">
                               <button
                                 type="button"
-                                onClick={() => handleDeleteCustomProject(project.id)}
+                                onClick={() => void handleDeleteCustomProject(project.id)}
                                 className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5] hover:text-red-200 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -649,14 +835,19 @@ export default function App() {
         </section>
       </main>
 
-      {/* Quiet Editorial Footer */}
+      {/* Quiet Editorial Footer with discreet Owner Sign-In */}
       <footer className="border-t border-[#C4DCF4]/14 bg-[#112236]">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8FA9C2]">
-          <p className="text-[#BDD0E2] font-medium">
-            CB1000R Journal
-            <span aria-hidden="true" className="mx-2 text-[#C4DCF4]/30">·</span>
-            Personal Motorcycle Photography &amp; Build Log
-          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
+            <p className="text-[#BDD0E2] font-medium">
+              CB1000R Journal
+              <span aria-hidden="true" className="mx-2 text-[#C4DCF4]/30">·</span>
+              Personal Motorcycle Photography &amp; Build Log
+            </p>
+            {authMessage && (
+              <span className="text-[#FCA5A5]">{authMessage}</span>
+            )}
+          </div>
           <div className="flex items-center gap-6">
             <a href="#gallery" className="hover:text-[#F2F7FB] transition-colors">
               Gallery
@@ -670,6 +861,26 @@ export default function App() {
             <a href="#locations" className="hover:text-[#F2F7FB] transition-colors">
               Locations
             </a>
+            {authReady && (
+              isOwner ? (
+                <button
+                  type="button"
+                  onClick={() => void handleOwnerSignOut()}
+                  className="text-[#BDD0E2] hover:text-white transition-colors cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleOwnerSignIn()}
+                  className="text-[#8FA9C2] hover:text-[#F2F7FB] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {signingIn ? 'Signing In...' : 'Owner Sign In'}
+                </button>
+              )
+            )}
           </div>
         </div>
       </footer>
@@ -690,17 +901,19 @@ export default function App() {
             prev === null ? null : (prev + 1) % filteredPhotos.length
           )
         }
-        onDeleteCustom={handleDeleteCustomPhoto}
+        onDeleteCustom={isOwner ? (id) => void handleDeleteCustomPhoto(id) : undefined}
       />
 
-      <AddEntryModal
-        isOpen={modalOpen}
-        initialTab={modalInitialTab}
-        onClose={() => setModalOpen(false)}
-        onAddPhoto={handleAddPhoto}
-        onAddProject={handleAddProject}
-        nextProjectIndex={allProjects.length + 1}
-      />
+      {isOwner && (
+        <AddEntryModal
+          isOpen={modalOpen}
+          initialTab={modalInitialTab}
+          onClose={() => setModalOpen(false)}
+          onAddPhoto={handleAddPhoto}
+          onAddProject={handleAddProject}
+          nextProjectIndex={allProjects.length + 1}
+        />
+      )}
     </div>
   );
 }

@@ -6,13 +6,60 @@ interface AddEntryModalProps {
   isOpen: boolean;
   initialTab?: 'photo' | 'project';
   onClose: () => void;
-  onAddPhoto: (photo: PhotoFrame) => void;
-  onAddProject: (project: BuildProject) => void;
+  onAddPhoto: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
+  onAddProject: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   nextProjectIndex: number;
 }
 
 const CATEGORIES: PhotoCategory[] = ['Alpine', 'Urban', 'Coast', 'Forest', 'Detail'];
 const STATUSES: ProjectStatus[] = ['Completed', 'Installed', 'In Progress'];
+const MAX_IMAGE_DATA_LENGTH = 620000;
+
+async function compressImageToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image compression is not available in this browser.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const qualities = [0.82, 0.72, 0.6, 0.48];
+    for (const quality of qualities) {
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= MAX_IMAGE_DATA_LENGTH) {
+        return dataUrl;
+      }
+    }
+
+    throw new Error('Image is still too large after compression. Please use a smaller photo or an HTTPS image URL.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function isValidImageUrlInput(url: string): boolean {
+  if (/^https:\/\/[^\s]+$/.test(url)) return true;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,/.test(url) && url.length <= MAX_IMAGE_DATA_LENGTH) {
+    return true;
+  }
+  return false;
+}
 
 export function AddEntryModal({
   isOpen,
@@ -24,6 +71,7 @@ export function AddEntryModal({
 }: AddEntryModalProps) {
   const [tab, setTab] = useState<'photo' | 'project'>(initialTab);
   const [error, setError] = useState<string>('');
+  const [submitting, setSubmitting] = useState(false);
 
   // Photo state
   const [photoTitle, setPhotoTitle] = useState('');
@@ -56,12 +104,13 @@ export function AddEntryModal({
 
   useEffect(() => {
     setTab(initialTab);
+    setError('');
   }, [initialTab, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !submitting) onClose();
     };
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -70,29 +119,28 @@ export function AddEntryModal({
       document.body.style.overflow = originalOverflow;
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, submitting]);
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setError('Please select a valid image file.');
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
-      setError('Image must be under 4 MB to store locally in your browser.');
+    if (file.size > 15 * 1024 * 1024) {
+      setError('Source image must be under 15 MB.');
       return;
     }
     setError('');
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPhotoUrl(compressed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to process image.');
+    }
   };
 
   const resetPhotoForm = () => {
@@ -112,79 +160,106 @@ export function AddEntryModal({
     setError('');
   };
 
-  const handleSubmitPhoto = (e: FormEvent) => {
+  const handleSubmitPhoto = async (e: FormEvent) => {
     e.preventDefault();
-    if (!photoTitle.trim() || !photoLocation.trim()) {
+    const title = photoTitle.trim().slice(0, 120);
+    const location = photoLocation.trim().slice(0, 120);
+    const region = (photoRegion.trim() || 'Local Route').slice(0, 120);
+    const date = (photoDate.trim() || 'Recent').slice(0, 60);
+    const url = photoUrl.trim();
+    const caption = (
+      photoCaption.trim() || `Honda CB1000R captured on location at ${location}.`
+    ).slice(0, 1200);
+
+    if (!title || !location) {
       setError('Please add both a photo title and location.');
       return;
     }
-    if (!photoUrl.trim()) {
-      setError('Upload a photo file or provide an image URL.');
+    if (!url || !isValidImageUrlInput(url)) {
+      setError('Upload a photo file or provide a valid https:// image URL.');
       return;
     }
 
-    const newPhoto: PhotoFrame = {
-      id: `custom-photo-${Date.now()}`,
-      title: photoTitle.trim(),
+    const newPhoto: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'> = {
+      id: `photo_${Date.now()}`,
+      title,
       category: photoCategory,
-      location: photoLocation.trim(),
-      region: photoRegion.trim() || 'Local Route',
-      date: photoDate.trim() || 'Recent',
-      imageUrl: photoUrl.trim(),
-      alt: `${photoTitle.trim()} — Honda CB1000R photographed at ${photoLocation.trim()}`,
+      location,
+      region,
+      date,
+      imageUrl: url,
+      alt: `${title} — Honda CB1000R photographed at ${location}`.slice(0, 240),
       aspectClass: 'aspect-[4/3]',
-      caption:
-        photoCaption.trim() ||
-        `Honda CB1000R captured on location at ${photoLocation.trim()}.`,
+      caption,
       exif: {
-        camera: camera.trim() || 'Mirrorless',
-        lens: lens.trim() || '35mm',
-        aperture: aperture.trim() || 'f/2.8',
-        shutter: shutter.trim() || '1/125s',
-        iso: iso.trim() || '400',
+        camera: (camera.trim() || 'Mirrorless').slice(0, 80),
+        lens: (lens.trim() || '35mm').slice(0, 80),
+        aperture: (aperture.trim() || 'f/2.8').slice(0, 24),
+        shutter: (shutter.trim() || '1/125s').slice(0, 24),
+        iso: (iso.trim() || '400').slice(0, 24),
       },
       isCustom: true,
     };
 
-    onAddPhoto(newPhoto);
-    resetPhotoForm();
-    onClose();
+    setSubmitting(true);
+    setError('');
+    try {
+      await onAddPhoto(newPhoto);
+      resetPhotoForm();
+      onClose();
+    } catch {
+      setError('Could not save photo. Please verify you are signed in as the site owner.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSubmitProject = (e: FormEvent) => {
+  const handleSubmitProject = async (e: FormEvent) => {
     e.preventDefault();
-    if (!projTitle.trim() || !projSummary.trim()) {
+    const title = projTitle.trim().slice(0, 140);
+    const summary = projSummary.trim().slice(0, 400);
+
+    if (!title || !summary) {
       setError('Please enter a project title and short summary.');
       return;
     }
 
     const parsedParts = projParts
       .split('\n')
-      .map((item) => item.trim())
-      .filter(Boolean);
+      .map((item) => item.trim().slice(0, 200))
+      .filter(Boolean)
+      .slice(0, 20);
 
-    const newProject: BuildProject = {
-      id: `custom-project-${Date.now()}`,
-      index: String(nextProjectIndex).padStart(2, '0'),
-      title: projTitle.trim(),
-      category: projCategory.trim() || 'Custom Mod',
+    const newProject: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'> = {
+      id: `project_${Date.now()}`,
+      index: String(nextProjectIndex).padStart(2, '0').slice(0, 8),
+      title,
+      category: (projCategory.trim() || 'Custom Mod').slice(0, 80),
       status: projStatus,
-      date: projDate.trim() || 'Recent',
-      hours: projHours.trim() || '1.0 hr',
-      weightDelta: projWeight.trim() || '0.0 kg',
-      summary: projSummary.trim(),
-      notes: projNotes.trim() || projSummary.trim(),
+      date: (projDate.trim() || 'Recent').slice(0, 60),
+      hours: (projHours.trim() || '1.0 hr').slice(0, 30),
+      weightDelta: (projWeight.trim() || '0.0 kg').slice(0, 30),
+      summary,
+      notes: (projNotes.trim() || summary).slice(0, 2000),
       parts: parsedParts.length > 0 ? parsedParts : ['Custom hardware installation'],
       isCustom: true,
     };
 
-    onAddProject(newProject);
-    resetProjectForm();
-    onClose();
+    setSubmitting(true);
+    setError('');
+    try {
+      await onAddProject(newProject);
+      resetProjectForm();
+      onClose();
+    } catch {
+      setError('Could not save project. Please verify you are signed in as the site owner.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const inputClass =
-    'w-full bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-3.5 py-2.5 text-sm text-[#F2F7FB] placeholder-[#748EA8] focus:outline-none focus:border-[#D63344] transition-colors';
+    'w-full bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-3.5 py-2.5 text-sm text-[#F2F7FB] placeholder-[#8FA9C2] focus:outline-none focus:border-[#D63344] transition-colors';
 
   return (
     <div
@@ -192,26 +267,27 @@ export function AddEntryModal({
       aria-modal="true"
       aria-label="Add Entry"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1726]/85 backdrop-blur-sm p-4"
-      onClick={onClose}
+      onClick={() => !submitting && onClose()}
     >
       <div
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-[#162B44] border border-[#A6CCF0]/15 rounded-2xl shadow-2xl"
+        className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-[#162B44] border border-[#C4DCF4]/15 rounded-2xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#A6CCF0]/12">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#C4DCF4]/12">
           <h2 className="text-lg font-semibold text-[#F2F7FB] tracking-tight">Add Entry</h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-[#BDD0E2] hover:text-white hover:bg-[#132944] rounded-lg transition-colors cursor-pointer"
+            className="p-1.5 text-[#BDD0E2] hover:text-white hover:bg-[#223F61] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="px-6 pt-5">
-          <div className="inline-flex items-center gap-1 p-1 bg-[#1B3350] rounded-lg border border-[#A6CCF0]/10">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#1B3350] rounded-lg border border-[#C4DCF4]/10">
             <button
               type="button"
               onClick={() => {
@@ -256,6 +332,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Title</label>
                 <input
                   type="text"
+                  maxLength={120}
                   value={photoTitle}
                   onChange={(e) => setPhotoTitle(e.target.value)}
                   placeholder="Rainy Tunnel Exit"
@@ -283,6 +360,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Location</label>
                 <input
                   type="text"
+                  maxLength={120}
                   value={photoLocation}
                   onChange={(e) => setPhotoLocation(e.target.value)}
                   placeholder="Harbor Bridge"
@@ -293,6 +371,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Region</label>
                 <input
                   type="text"
+                  maxLength={120}
                   value={photoRegion}
                   onChange={(e) => setPhotoRegion(e.target.value)}
                   placeholder="North Coast"
@@ -303,6 +382,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Date</label>
                 <input
                   type="text"
+                  maxLength={60}
                   value={photoDate}
                   onChange={(e) => setPhotoDate(e.target.value)}
                   placeholder="December 2026"
@@ -313,18 +393,18 @@ export function AddEntryModal({
 
             <div>
               <label className="block text-xs text-[#BDD0E2] mb-1.5">
-                Photo Upload or Image URL
+                Photo Upload or HTTPS Image URL
               </label>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
                   type="text"
-                  value={photoUrl.startsWith('data:') ? 'Uploaded image ready' : photoUrl}
+                  value={photoUrl.startsWith('data:') ? 'Compressed photo ready to save' : photoUrl}
                   onChange={(e) => setPhotoUrl(e.target.value)}
                   placeholder="https://... or upload a file"
                   className={inputClass}
                   readOnly={photoUrl.startsWith('data:')}
                 />
-                <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#203B5C] hover:bg-[#2A4B72] border border-[#A6CCF0]/18 rounded-lg text-xs font-medium text-[#F2F7FB] cursor-pointer whitespace-nowrap shrink-0 transition-colors">
+                <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#203B5C] hover:bg-[#2A4B72] border border-[#C4DCF4]/18 rounded-lg text-xs font-medium text-[#F2F7FB] cursor-pointer whitespace-nowrap shrink-0 transition-colors">
                   <Upload className="w-3.5 h-3.5" />
                   Upload
                   <input
@@ -336,7 +416,7 @@ export function AddEntryModal({
                 </label>
               </div>
               {photoUrl && (
-                <div className="mt-3 relative rounded-lg overflow-hidden border border-white/10 h-36 bg-black">
+                <div className="mt-3 relative rounded-lg overflow-hidden border border-[#C4DCF4]/15 h-36 bg-[#112236]">
                   <img
                     src={photoUrl}
                     alt="Preview"
@@ -357,6 +437,7 @@ export function AddEntryModal({
               <label className="block text-xs text-[#BDD0E2] mb-1.5">Field Notes</label>
               <textarea
                 rows={2}
+                maxLength={1200}
                 value={photoCaption}
                 onChange={(e) => setPhotoCaption(e.target.value)}
                 placeholder="Notes about the ride, weather, or lighting..."
@@ -364,43 +445,48 @@ export function AddEntryModal({
               />
             </div>
 
-            <div className="pt-2 border-t border-[#A6CCF0]/12">
+            <div className="pt-2 border-t border-[#C4DCF4]/12">
               <p className="text-xs text-[#8FA9C2] mb-3">Camera Settings</p>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 <input
                   type="text"
+                  maxLength={80}
                   value={camera}
                   onChange={(e) => setCamera(e.target.value)}
                   placeholder="Body"
-                  className="bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
                 />
                 <input
                   type="text"
+                  maxLength={80}
                   value={lens}
                   onChange={(e) => setLens(e.target.value)}
                   placeholder="Lens"
-                  className="bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
                 />
                 <input
                   type="text"
+                  maxLength={24}
                   value={aperture}
                   onChange={(e) => setAperture(e.target.value)}
                   placeholder="f/2.8"
-                  className="bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
                 />
                 <input
                   type="text"
+                  maxLength={24}
                   value={shutter}
                   onChange={(e) => setShutter(e.target.value)}
                   placeholder="1/125s"
-                  className="bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
                 />
                 <input
                   type="text"
+                  maxLength={24}
                   value={iso}
                   onChange={(e) => setIso(e.target.value)}
                   placeholder="ISO"
-                  className="bg-[#1B3350] border border-[#A6CCF0]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
+                  className="bg-[#1B3350] border border-[#C4DCF4]/15 rounded-lg px-2.5 py-2 text-xs text-[#F2F7FB] font-mono focus:outline-none focus:border-[#D63344]"
                 />
               </div>
             </div>
@@ -408,16 +494,18 @@ export function AddEntryModal({
             <div className="flex items-center justify-end gap-3 pt-3">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
-                Save Photo
+                {submitting ? 'Saving...' : 'Save Photo'}
               </button>
             </div>
           </form>
@@ -428,6 +516,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Project Title</label>
                 <input
                   type="text"
+                  maxLength={140}
                   value={projTitle}
                   onChange={(e) => setProjTitle(e.target.value)}
                   placeholder="Quickshifter Calibration"
@@ -438,6 +527,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Category</label>
                 <input
                   type="text"
+                  maxLength={80}
                   value={projCategory}
                   onChange={(e) => setProjCategory(e.target.value)}
                   placeholder="Drivetrain"
@@ -465,6 +555,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Hours</label>
                 <input
                   type="text"
+                  maxLength={30}
                   value={projHours}
                   onChange={(e) => setProjHours(e.target.value)}
                   placeholder="2.0 hrs"
@@ -475,6 +566,7 @@ export function AddEntryModal({
                 <label className="block text-xs text-[#BDD0E2] mb-1.5">Weight Change</label>
                 <input
                   type="text"
+                  maxLength={30}
                   value={projWeight}
                   onChange={(e) => setProjWeight(e.target.value)}
                   placeholder="-0.6 kg"
@@ -487,6 +579,7 @@ export function AddEntryModal({
               <label className="block text-xs text-[#BDD0E2] mb-1.5">Date</label>
               <input
                 type="text"
+                maxLength={60}
                 value={projDate}
                 onChange={(e) => setProjDate(e.target.value)}
                 placeholder="December 2026"
@@ -498,6 +591,7 @@ export function AddEntryModal({
               <label className="block text-xs text-[#BDD0E2] mb-1.5">Short Summary</label>
               <input
                 type="text"
+                maxLength={400}
                 value={projSummary}
                 onChange={(e) => setProjSummary(e.target.value)}
                 placeholder="One-line overview of what changed on the bike."
@@ -509,6 +603,7 @@ export function AddEntryModal({
               <label className="block text-xs text-[#BDD0E2] mb-1.5">Workshop Notes</label>
               <textarea
                 rows={2}
+                maxLength={2000}
                 value={projNotes}
                 onChange={(e) => setProjNotes(e.target.value)}
                 placeholder="Torque values, feel on the road, or lessons learned..."
@@ -532,16 +627,18 @@ export function AddEntryModal({
             <div className="flex items-center justify-end gap-3 pt-3">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#BDD0E2] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#D63344] hover:bg-[#BE2737] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
-                Save Project
+                {submitting ? 'Saving...' : 'Save Project'}
               </button>
             </div>
           </form>

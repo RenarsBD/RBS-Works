@@ -206,7 +206,7 @@
     },
     "FrameCategory": {
       "title": "FrameCategory",
-      "description": "A custom gallery frame category created by the site owner.",
+      "description": "A photography portfolio collection/category configured by the site owner.",
       "type": "object",
       "properties": {
         "id": {
@@ -220,17 +220,42 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32,
-          "description": "Display label for the gallery frame category."
+          "description": "Display label for the collection."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional short description shown on the collection cover card and header."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 650000,
+          "pattern": "^(|https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+|/(src/)?assets/[a-zA-Z0-9_\\-./]+)$",
+          "description": "Optional cover photograph URL, compressed base64 data URI, or bundled asset path."
+        },
+        "order": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Display sequence order for tabs and collection cards."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "When true, hides this collection from non-owner visitors."
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "When true, marks a built-in starter collection as removed until restored."
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Always true for published public category tabs."
+          "description": "Always true for published public category documents."
         },
         "authorId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Firebase Auth UID of the owner who created this category."
+          "description": "Firebase Auth UID of the owner who created or updated this category."
         },
         "createdAt": {
           "type": "string",

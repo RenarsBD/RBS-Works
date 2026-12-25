@@ -11,6 +11,12 @@ export type PhotoCategory = string;
 export interface FrameCategory {
   id: string;
   name: string;
+  description?: string;
+  coverImageUrl?: string;
+  order?: number;
+  hidden?: boolean;
+  removed?: boolean;
+  isBuiltIn?: boolean;
   isCustom?: boolean;
   isPublic?: boolean;
   authorId?: string;

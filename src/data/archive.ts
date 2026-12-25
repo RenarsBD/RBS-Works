@@ -288,3 +288,41 @@ export const CAMERA_SPECS: SpecRow[] = [
 ];
 
 export const PHOTO_CATEGORIES = ['All', 'Alpine', 'Urban', 'Coast', 'Forest', 'Detail'] as const;
+
+export const INITIAL_CATEGORIES: Array<{
+  id: string;
+  name: string;
+  description: string;
+  order: number;
+}> = [
+  {
+    id: 'default_urban',
+    name: 'Urban',
+    description: 'Rain-slick viaducts, concrete decks, and blue-hour sodium glow.',
+    order: 0,
+  },
+  {
+    id: 'default_alpine',
+    name: 'Alpine',
+    description: 'High switchbacks, valley mist, and late golden ridge light.',
+    order: 1,
+  },
+  {
+    id: 'default_coast',
+    name: 'Coast',
+    description: 'Salt spray, basalt cliffs, and overcast headland horizons.',
+    order: 2,
+  },
+  {
+    id: 'default_forest',
+    name: 'Forest',
+    description: 'Quiet dawn timber roads wrapped in low morning fog.',
+    order: 3,
+  },
+  {
+    id: 'default_detail',
+    name: 'Detail',
+    description: 'Brushed aluminum, heat-blued titanium welds, and chassis craft.',
+    order: 4,
+  },
+];

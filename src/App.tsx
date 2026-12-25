@@ -12,17 +12,23 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { ArrowRight, ArrowUpRight, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  BIKE_SPECS,
-  CAMERA_SPECS,
+  ArrowLeft,
+  ArrowUpRight,
+  ChevronDown,
+  EyeOff,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import {
   ENGINE_DETAIL_IMAGE_URL,
-  HERO_IMAGE_URL,
+  INITIAL_CATEGORIES,
   INITIAL_PHOTOS,
   INITIAL_PROJECTS,
-  PHOTO_CATEGORIES,
 } from './data/archive';
-import type { BuildProject, FrameCategory, PhotoCategory, PhotoFrame } from './types';
+import type { BuildProject, FrameCategory, PhotoFrame } from './types';
 import {
   OperationType,
   auth,
@@ -35,7 +41,30 @@ import {
 import { SafeImage } from './components/SafeImage';
 import { LightboxModal } from './components/LightboxModal';
 import { AddEntryModal } from './components/AddEntryModal';
+import { ManageCategoriesDrawer } from './components/ManageCategoriesDrawer';
 import { GalaxyBackground } from './components/GalaxyBackground';
+
+type GalleryView = 'collections' | 'all' | string;
+
+function getCollectionCardSpan(index: number, total: number): string {
+  if (total === 1) return 'md:col-span-12';
+  if (total === 2 || total === 4) return 'md:col-span-6';
+  if (total % 3 === 2 && index < 2) return 'md:col-span-6';
+  return 'md:col-span-4';
+}
+
+function getCollectionCardHeight(index: number, total: number): string {
+  if (total === 1) return 'h-[360px] sm:h-[440px]';
+  if (total === 2 || total === 4 || (total % 3 === 2 && index < 2)) {
+    return 'h-[300px] sm:h-[360px]';
+  }
+  return 'h-[260px] sm:h-[310px]';
+}
+
+function formatExifShort(photo: PhotoFrame): string {
+  const lensCompact = photo.exif.lens.split(' ')[0] || photo.exif.lens;
+  return `${lensCompact} · ${photo.exif.aperture}`;
+}
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
@@ -46,11 +75,12 @@ export default function App() {
   const [cloudPhotos, setCloudPhotos] = useState<PhotoFrame[]>([]);
   const [cloudProjects, setCloudProjects] = useState<BuildProject[]>([]);
   const [cloudCategories, setCloudCategories] = useState<FrameCategory[]>([]);
-  const [activeCategory, setActiveCategory] = useState<'All' | PhotoCategory>('All');
-  const [categoryEditorOpen, setCategoryEditorOpen] = useState(false);
-  const [newCategoryInput, setNewCategoryInput] = useState('');
-  const [categoryError, setCategoryError] = useState('');
-  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Portfolio view: 'collections' (Option 1 cover grid), 'all' (Option 3 contact sheet), or a category name
+  const [activeView, setActiveView] = useState<GalleryView>('collections');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerEditCategoryId, setDrawerEditCategoryId] = useState<string | null>(null);
+
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [expandedProjectId, setExpandedProjectId] = useState<string>(INITIAL_PROJECTS[0].id);
   const [modalOpen, setModalOpen] = useState(false);
@@ -69,7 +99,7 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Load published shared gallery photos and build projects once from Firestore
+  // Load published shared gallery photos, projects, and categories once from Firestore
   useEffect(() => {
     let active = true;
 
@@ -94,7 +124,7 @@ export default function App() {
         try {
           handleFirestoreError(error, OperationType.LIST, 'photos');
         } catch {
-          // Leave built-in photos visible if offline or rules still propagating
+          // Keep built-in photos visible if offline or rules still propagating
         }
       }
 
@@ -118,7 +148,7 @@ export default function App() {
         try {
           handleFirestoreError(error, OperationType.LIST, 'projects');
         } catch {
-          // Leave built-in projects visible if offline or rules still propagating
+          // Keep built-in projects visible if offline or rules still propagating
         }
       }
 
@@ -130,19 +160,17 @@ export default function App() {
         );
         const categoriesSnap = await getDocs(categoriesQuery);
         if (active) {
-          const loadedCategories: FrameCategory[] = categoriesSnap.docs
-            .map((snapshot) => {
-              const data = snapshot.data() as FrameCategory;
-              return { ...data, id: snapshot.id, isCustom: true };
-            })
-            .sort((a, b) => a.name.localeCompare(b.name));
+          const loadedCategories: FrameCategory[] = categoriesSnap.docs.map((snapshot) => {
+            const data = snapshot.data() as FrameCategory;
+            return { ...data, id: snapshot.id, isCustom: true };
+          });
           setCloudCategories(loadedCategories);
         }
       } catch (error) {
         try {
           handleFirestoreError(error, OperationType.LIST, 'categories');
         } catch {
-          // Keep default categories visible if offline or rules still propagating
+          // Keep starter collections visible if offline or rules still propagating
         }
       }
     }
@@ -162,24 +190,112 @@ export default function App() {
     const mergedInitial = INITIAL_PHOTOS.map((photo) => cloudMap.get(photo.id) ?? photo);
     return [...extraCloud, ...mergedInitial];
   }, [cloudPhotos]);
-  const availableCategories = useMemo(() => {
-    const base = PHOTO_CATEGORIES.filter((c) => c !== 'All') as string[];
-    const seen = new Set(base.map((c) => c.toLowerCase()));
-    const extras: string[] = [];
-    for (const cat of cloudCategories) {
-      const trimmed = cat.name.trim();
-      if (trimmed && !seen.has(trimmed.toLowerCase())) {
-        seen.add(trimmed.toLowerCase());
-        extras.push(trimmed);
+
+  // Merge built-in starter collections with Firestore overrides and custom collections
+  const { activeCollections, removedBuiltIns, hiddenCategoryNames } = useMemo(() => {
+    const cloudMap = new Map(cloudCategories.map((cat) => [cat.id, cat]));
+    const initialIds = new Set(INITIAL_CATEGORIES.map((cat) => cat.id));
+
+    const mergedBuiltIns: FrameCategory[] = INITIAL_CATEGORIES.map((def) => {
+      const override = cloudMap.get(def.id);
+      if (override) {
+        return {
+          ...def,
+          ...override,
+          description: override.description ?? def.description,
+          coverImageUrl: override.coverImageUrl ?? '',
+          order: typeof override.order === 'number' ? override.order : def.order,
+          hidden: Boolean(override.hidden),
+          removed: Boolean(override.removed),
+          isBuiltIn: true,
+          isCustom: true,
+        };
       }
-    }
-    return [...base, ...extras];
+      return {
+        ...def,
+        coverImageUrl: '',
+        hidden: false,
+        removed: false,
+        isBuiltIn: true,
+        isCustom: false,
+      };
+    });
+
+    const customOnes: FrameCategory[] = cloudCategories
+      .filter((cat) => !initialIds.has(cat.id))
+      .map((cat, idx) => ({
+        ...cat,
+        description: cat.description ?? '',
+        coverImageUrl: cat.coverImageUrl ?? '',
+        order: typeof cat.order === 'number' ? cat.order : INITIAL_CATEGORIES.length + idx,
+        hidden: Boolean(cat.hidden),
+        removed: Boolean(cat.removed),
+        isBuiltIn: false,
+        isCustom: true,
+      }));
+
+    const combined = [...mergedBuiltIns, ...customOnes].sort((a, b) => {
+      const orderA = typeof a.order === 'number' ? a.order : 999;
+      const orderB = typeof b.order === 'number' ? b.order : 999;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.name.localeCompare(b.name);
+    });
+
+    const active = combined.filter((cat) => !cat.removed);
+    const removed = combined.filter((cat) => cat.isBuiltIn && cat.removed);
+    const hiddenNames = new Set(
+      active.filter((cat) => cat.hidden).map((cat) => cat.name.toLowerCase())
+    );
+
+    return {
+      activeCollections: active,
+      removedBuiltIns: removed,
+      hiddenCategoryNames: hiddenNames,
+    };
   }, [cloudCategories]);
 
-  const filterCategories = useMemo(
-    () => ['All', ...availableCategories],
-    [availableCategories]
+  // Collections visible to the current viewer (owner sees hidden ones with a subtle badge)
+  const displayedCollections = useMemo(
+    () => (isOwner ? activeCollections : activeCollections.filter((cat) => !cat.hidden)),
+    [activeCollections, isOwner]
   );
+
+  // Category names offered inside Add/Edit Photo modal
+  const availableCategoryNames = useMemo(
+    () => activeCollections.map((cat) => cat.name),
+    [activeCollections]
+  );
+
+  // Photos visible in All Frames (respects hidden collections for public visitors)
+  const visibleAllPhotos = useMemo(() => {
+    if (isOwner) return allPhotos;
+    return allPhotos.filter((photo) => !hiddenCategoryNames.has(photo.category.toLowerCase()));
+  }, [allPhotos, isOwner, hiddenCategoryNames]);
+
+  const activeCollection = useMemo(() => {
+    if (activeView === 'collections' || activeView === 'all') return null;
+    return (
+      displayedCollections.find(
+        (cat) => cat.name.toLowerCase() === activeView.toLowerCase()
+      ) ?? null
+    );
+  }, [activeView, displayedCollections]);
+
+  // Fallback safely if active category becomes hidden/removed while viewing
+  const effectiveView: GalleryView =
+    activeView === 'collections' || activeView === 'all'
+      ? activeView
+      : activeCollection
+        ? activeCollection.name
+        : 'collections';
+
+  const contactSheetPhotos = useMemo(() => {
+    if (effectiveView === 'all') return visibleAllPhotos;
+    if (effectiveView === 'collections') return [];
+    return visibleAllPhotos.filter(
+      (photo) => photo.category.toLowerCase() === effectiveView.toLowerCase()
+    );
+  }, [effectiveView, visibleAllPhotos]);
 
   const allProjects = useMemo(() => {
     const cloudMap = new Map(cloudProjects.map((project) => [project.id, project]));
@@ -191,15 +307,31 @@ export default function App() {
     return [...mergedInitial, ...extraCloud];
   }, [cloudProjects]);
 
-  const filteredPhotos = useMemo(() => {
-    if (activeCategory === 'All') return allPhotos;
-    return allPhotos.filter((photo) => photo.category === activeCategory);
-  }, [allPhotos, activeCategory]);
-
   const activeLightboxPhoto =
-    lightboxIndex !== null && filteredPhotos[lightboxIndex]
-      ? filteredPhotos[lightboxIndex]
+    lightboxIndex !== null && contactSheetPhotos[lightboxIndex]
+      ? contactSheetPhotos[lightboxIndex]
       : null;
+
+  const getCollectionCount = (name: string) =>
+    allPhotos.filter((photo) => photo.category.toLowerCase() === name.toLowerCase()).length;
+
+  const getCollectionCover = (cat: FrameCategory): string => {
+    if (cat.coverImageUrl) return cat.coverImageUrl;
+    const first = allPhotos.find(
+      (photo) => photo.category.toLowerCase() === cat.name.toLowerCase()
+    );
+    return first?.imageUrl ?? '';
+  };
+
+  const scrollToGallery = () => {
+    document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleOpenManageCategories = (categoryId?: string | null) => {
+    if (!isOwner) return;
+    setDrawerEditCategoryId(categoryId ?? null);
+    setDrawerOpen(true);
+  };
 
   const handleOwnerSignIn = async () => {
     setSigningIn(true);
@@ -224,14 +356,14 @@ export default function App() {
           `Domain "${window.location.hostname}" is not authorized in Firebase Authentication.`
         );
       } else if (code === 'auth/popup-blocked') {
-        setAuthMessage('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+        setAuthMessage(
+          'Sign-in popup was blocked by your browser. Please allow popups and try again.'
+        );
       } else if (code === 'auth/network-request-failed') {
         setAuthMessage('Network error during sign-in. Please check your connection and try again.');
       } else {
         setAuthMessage(
-          code
-            ? `Sign-in failed (${code}).`
-            : 'Sign-in was canceled or unavailable.'
+          code ? `Sign-in failed (${code}).` : 'Sign-in was canceled or unavailable.'
         );
       }
     } finally {
@@ -243,123 +375,166 @@ export default function App() {
     setAuthMessage('');
     setEditingProject(null);
     setEditingPhoto(null);
-    setCategoryEditorOpen(false);
+    setDrawerOpen(false);
+    setDrawerEditCategoryId(null);
     setModalOpen(false);
     await signOutOwner();
   };
 
-  const handleAddCategory = async (rawName: string): Promise<string> => {
+  const handleAddCategory = async (
+    input: string | { name: string; description?: string; coverImageUrl?: string }
+  ): Promise<string> => {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+    const rawName = typeof input === 'string' ? input : input.name;
+    const description =
+      typeof input === 'string' ? '' : (input.description ?? '').trim().slice(0, 160);
+    const coverImageUrl =
+      typeof input === 'string' ? '' : (input.coverImageUrl ?? '').trim();
+
     const name = rawName.trim().slice(0, 32);
     if (!name) {
-      throw new Error('Category name is required.');
+      throw new Error('Collection name is required.');
     }
-    const existing = filterCategories.find(
-      (cat) => cat.toLowerCase() === name.toLowerCase()
+    const existing = activeCollections.find(
+      (cat) => cat.name.toLowerCase() === name.toLowerCase()
     );
     if (existing) {
-      return existing;
+      return existing.name;
     }
 
+    const maxOrder = activeCollections.reduce(
+      (max, cat) => Math.max(max, typeof cat.order === 'number' ? cat.order : 0),
+      -1
+    );
+    const nextOrder = Math.min(1000, maxOrder + 1);
     const slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40);
     const id = `cat_${Date.now()}${slug ? `_${slug}` : ''}`;
+
     const payload = {
       id,
       name,
+      description,
+      coverImageUrl,
+      order: nextOrder,
+      hidden: false,
+      removed: false,
       isPublic: true,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
+
     try {
       await setDoc(doc(db, 'categories', id), payload);
-      setCloudCategories((prev) =>
-        [...prev, { id, name, isPublic: true, authorId: currentUser.uid, isCustom: true }].sort(
-          (a, b) => a.name.localeCompare(b.name)
-        )
-      );
+      setCloudCategories((prev) => [
+        ...prev,
+        {
+          id,
+          name,
+          description,
+          coverImageUrl,
+          order: nextOrder,
+          hidden: false,
+          removed: false,
+          isPublic: true,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
+      ]);
       return name;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `categories/${id}`);
     }
   };
 
-  const handleDeleteCategory = async (category: FrameCategory) => {
-    if (!isOwner) return;
-    try {
-      await deleteDoc(doc(db, 'categories', category.id));
-      setCloudCategories((prev) => prev.filter((item) => item.id !== category.id));
-      if (activeCategory.toLowerCase() === category.name.toLowerCase()) {
-        setActiveCategory('All');
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `categories/${category.id}`);
+  const persistCategoryFields = async (
+    category: FrameCategory,
+    patch: {
+      name?: string;
+      description?: string;
+      coverImageUrl?: string;
+      order?: number;
+      hidden?: boolean;
+      removed?: boolean;
     }
-  };
-
-  const handleOpenAddModal = (tab: 'photo' | 'project') => {
-    if (!isOwner) return;
-    setEditingProject(null);
-    setEditingPhoto(null);
-    setModalInitialTab(tab);
-    setModalOpen(true);
-  };
-
-  const handleOpenEditProject = (project: BuildProject) => {
-    if (!isOwner) return;
-    setEditingPhoto(null);
-    setEditingProject(project);
-    setModalInitialTab('project');
-    setModalOpen(true);
-  };
-
-  const handleOpenEditPhoto = (photo: PhotoFrame) => {
-    if (!isOwner) return;
-    setLightboxIndex(null);
-    setEditingProject(null);
-    setEditingPhoto(photo);
-    setModalInitialTab('photo');
-    setModalOpen(true);
-  };
-
-  const handleAddPhoto = async (
-    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>
   ) => {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+
+    const existingCloud = cloudCategories.find((item) => item.id === category.id);
+    const nextName = (patch.name ?? category.name).trim().slice(0, 32);
+    const nextDescription = (patch.description ?? category.description ?? '').trim().slice(0, 160);
+    const nextCover = (patch.coverImageUrl ?? category.coverImageUrl ?? '').trim();
+    const nextOrder =
+      typeof patch.order === 'number'
+        ? Math.max(0, Math.min(1000, patch.order))
+        : typeof category.order === 'number'
+          ? category.order
+          : 0;
+    const nextHidden = typeof patch.hidden === 'boolean' ? patch.hidden : Boolean(category.hidden);
+    const nextRemoved =
+      typeof patch.removed === 'boolean' ? patch.removed : Boolean(category.removed);
+
+    if (existingCloud) {
+      const updates = {
+        name: nextName,
+        description: nextDescription,
+        coverImageUrl: nextCover,
+        order: nextOrder,
+        hidden: nextHidden,
+        removed: nextRemoved,
+      };
+      try {
+        await updateDoc(doc(db, 'categories', category.id), updates);
+        setCloudCategories((prev) =>
+          prev.map((item) =>
+            item.id === category.id ? { ...item, ...updates, isCustom: true } : item
+          )
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `categories/${category.id}`);
+      }
+      return;
+    }
+
+    // Create Firestore override document for a built-in starter collection
     const payload = {
-      id: photo.id,
-      title: photo.title,
-      category: photo.category,
-      location: photo.location,
-      region: photo.region,
-      date: photo.date,
-      imageUrl: photo.imageUrl,
-      alt: photo.alt,
-      caption: photo.caption,
-      ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
-      exif: photo.exif,
+      id: category.id,
+      name: nextName,
+      description: nextDescription,
+      coverImageUrl: nextCover,
+      order: nextOrder,
+      hidden: nextHidden,
+      removed: nextRemoved,
       isPublic: true,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
     try {
-      await setDoc(doc(db, 'photos', photo.id), payload);
-      setCloudPhotos((prev) => [
-        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+      await setDoc(doc(db, 'categories', category.id), payload);
+      setCloudCategories((prev) => [
         ...prev,
+        {
+          id: category.id,
+          name: nextName,
+          description: nextDescription,
+          coverImageUrl: nextCover,
+          order: nextOrder,
+          hidden: nextHidden,
+          removed: nextRemoved,
+          isPublic: true,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
       ]);
-      setActiveCategory('All');
-      const galleryEl = document.getElementById('gallery');
-      galleryEl?.scrollIntoView({ behavior: 'smooth' });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `photos/${photo.id}`);
+      handleFirestoreError(error, OperationType.CREATE, `categories/${category.id}`);
     }
   };
 
@@ -431,6 +606,158 @@ export default function App() {
     }
   };
 
+  const handleUpdateCategory = async (
+    category: FrameCategory,
+    updates: { name: string; description: string; coverImageUrl: string }
+  ) => {
+    const oldName = category.name;
+    const newName = updates.name.trim().slice(0, 32);
+
+    await persistCategoryFields(category, {
+      name: newName,
+      description: updates.description,
+      coverImageUrl: updates.coverImageUrl,
+    });
+
+    // Cascade category rename across matching photos so no frames become orphaned
+    if (oldName !== newName) {
+      const affectedPhotos = allPhotos.filter(
+        (photo) => photo.category.toLowerCase() === oldName.toLowerCase()
+      );
+      for (const photo of affectedPhotos) {
+        await handleUpdatePhoto({ ...photo, category: newName });
+      }
+      if (activeView.toLowerCase() === oldName.toLowerCase()) {
+        setActiveView(newName);
+      }
+    }
+  };
+
+  const handleToggleCategoryVisibility = async (category: FrameCategory) => {
+    await persistCategoryFields(category, { hidden: !category.hidden });
+  };
+
+  const handleReorderCategories = async (orderedActive: FrameCategory[]) => {
+    for (let idx = 0; idx < orderedActive.length; idx += 1) {
+      const cat = orderedActive[idx];
+      if (cat.order !== idx) {
+        await persistCategoryFields(cat, { order: idx });
+      }
+    }
+  };
+
+  const handleDeleteCategory = async (category: FrameCategory) => {
+    if (!isOwner) return;
+    if (category.isBuiltIn) {
+      await persistCategoryFields(category, { removed: true });
+      if (activeView.toLowerCase() === category.name.toLowerCase()) {
+        setActiveView('collections');
+      }
+      return;
+    }
+
+    try {
+      await deleteDoc(doc(db, 'categories', category.id));
+      setCloudCategories((prev) => prev.filter((item) => item.id !== category.id));
+      if (activeView.toLowerCase() === category.name.toLowerCase()) {
+        setActiveView('collections');
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `categories/${category.id}`);
+    }
+  };
+
+  const handleResetBuiltInCategory = async (category: FrameCategory) => {
+    if (!isOwner || !category.isBuiltIn) return;
+    const def = INITIAL_CATEGORIES.find((item) => item.id === category.id);
+    if (!def) return;
+
+    try {
+      await deleteDoc(doc(db, 'categories', category.id));
+      setCloudCategories((prev) => prev.filter((item) => item.id !== category.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `categories/${category.id}`);
+    }
+
+    if (category.name !== def.name) {
+      const affectedPhotos = allPhotos.filter(
+        (photo) => photo.category.toLowerCase() === category.name.toLowerCase()
+      );
+      for (const photo of affectedPhotos) {
+        await handleUpdatePhoto({ ...photo, category: def.name });
+      }
+      if (activeView.toLowerCase() === category.name.toLowerCase()) {
+        setActiveView(def.name);
+      }
+    }
+  };
+
+  const handleRestoreBuiltInCategory = async (category: FrameCategory) => {
+    await persistCategoryFields(category, { removed: false, hidden: false });
+  };
+
+  const handleOpenAddModal = (tab: 'photo' | 'project') => {
+    if (!isOwner) return;
+    setEditingProject(null);
+    setEditingPhoto(null);
+    setModalInitialTab(tab);
+    setModalOpen(true);
+  };
+
+  const handleOpenEditProject = (project: BuildProject) => {
+    if (!isOwner) return;
+    setEditingPhoto(null);
+    setEditingProject(project);
+    setModalInitialTab('project');
+    setModalOpen(true);
+  };
+
+  const handleOpenEditPhoto = (photo: PhotoFrame) => {
+    if (!isOwner) return;
+    setLightboxIndex(null);
+    setEditingProject(null);
+    setEditingPhoto(photo);
+    setModalInitialTab('photo');
+    setModalOpen(true);
+  };
+
+  const handleAddPhoto = async (
+    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const payload = {
+      id: photo.id,
+      title: photo.title,
+      category: photo.category,
+      location: photo.location,
+      region: photo.region,
+      date: photo.date,
+      imageUrl: photo.imageUrl,
+      alt: photo.alt,
+      caption: photo.caption,
+      ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
+      exif: photo.exif,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'photos', photo.id), payload);
+      setCloudPhotos((prev) => [
+        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        ...prev,
+      ]);
+      if (effectiveView === 'collections') {
+        setActiveView(photo.category);
+      }
+      scrollToGallery();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `photos/${photo.id}`);
+    }
+  };
+
   const handleDeleteCustomPhoto = async (id: string) => {
     if (!isOwner) return;
     try {
@@ -471,8 +798,7 @@ export default function App() {
         { ...project, isPublic: true, authorId: currentUser.uid, isCustom: true },
       ]);
       setExpandedProjectId(project.id);
-      const projectsEl = document.getElementById('projects');
-      projectsEl?.scrollIntoView({ behavior: 'smooth' });
+      document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
     }
@@ -512,7 +838,6 @@ export default function App() {
       return;
     }
 
-    // Persist edited built-in project as a Firestore override using the same ID
     const payload = {
       id: project.id,
       index: project.index,
@@ -559,15 +884,16 @@ export default function App() {
       {/* Moving constellation galaxy star map */}
       <GalaxyBackground />
 
-      {/* Top Bar: Clean navigation and owner-only Add Entry action (no title wordmark) */}
+      {/* Top Bar: Clean minimalist navigation (no wordmark title) */}
       <header className="sticky top-0 z-40 bg-[#0A252C]/78 backdrop-blur-md border-b border-[#A2E0E8]/14">
-        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1360px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
           <nav
             aria-label="Primary navigation"
             className="flex items-center gap-7 text-sm font-medium text-[#B4D3D8]"
           >
             <a
               href="#gallery"
+              onClick={() => setActiveView('collections')}
               className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Gallery
@@ -578,15 +904,9 @@ export default function App() {
             >
               Projects
             </a>
-            <a
-              href="#machine"
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Machine
-            </a>
           </nav>
 
-          <div className="flex items-center shrink-0 justify-end">
+          <div className="flex items-center gap-3 shrink-0 justify-end">
             {isOwner ? (
               <button
                 type="button"
@@ -599,9 +919,10 @@ export default function App() {
             ) : (
               <a
                 href="#gallery"
+                onClick={() => setActiveView('all')}
                 className="text-xs font-medium text-[#B4D3D8] hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                View Gallery
+                All Frames
               </a>
             )}
           </div>
@@ -609,332 +930,375 @@ export default function App() {
       </header>
 
       <main id="top" className="flex-1 relative z-10">
-        {/* Hero Split Section */}
-        <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-10 sm:pt-14 lg:pt-16 pb-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-5 flex flex-col justify-center py-2">
-              <p className="text-xs font-medium tracking-wide text-[#B4D3D8] mb-4">
-                Honda CB1000R
-                <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
-                Photography &amp; Custom Builds
-              </p>
-
-              <h1
-                className="font-display font-bold tracking-tight text-[#EEF7F8] leading-[1.05] mb-6"
-                style={{ fontSize: 'clamp(2.35rem, 4.2vw, 3.85rem)', textWrap: 'balance' }}
-              >
-                Built for the road, framed after dusk.
-              </h1>
-
-              <p className="text-[15px] sm:text-base leading-relaxed text-[#B4D3D8] max-w-[50ch] mb-8">
-                A personal riding archive dedicated to the 998 cc inline-four. Empty mountain
-                passes, wet port viaducts, coastal cliffs, and the garage projects that shape
-                the machine between seasons.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-5">
-                <a
-                  href="#gallery"
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  Explore Gallery
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </a>
-                <a
-                  href="#projects"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[#D9EEF0] hover:text-white underline underline-offset-4 decoration-[#A2E0E8]/35 hover:decoration-white transition-colors whitespace-nowrap shrink-0"
-                >
-                  View Build Projects
-                </a>
-              </div>
-            </div>
-
-            <div className="lg:col-span-7">
-              <div className="relative rounded-[28px] overflow-hidden bg-[#0A252C] h-[340px] sm:h-[440px] lg:h-full lg:min-h-[480px] photo-edge-blend">
-                <SafeImage
-                  src={HERO_IMAGE_URL}
-                  alt="Matte black Honda CB1000R parked on wet asphalt under a concrete overpass at blue hour"
-                  fallbackTitle="Honda CB1000R · Blue Hour"
-                  className="w-full h-full object-cover object-center photo-feathered-mask-soft"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0A252C] via-transparent to-[#0A252C]/30 pointer-events-none" />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#0A252C]/50 via-transparent to-[#0A252C]/25 pointer-events-none" />
-                <div className="absolute bottom-0 inset-x-0 p-6 sm:p-7 flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-[#EEF7F8]">Blue Hour Under Concrete</p>
-                    <p className="text-xs text-[#CCE4E8] mt-0.5">
-                      Dockyard Overpass
-                      <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/50">·</span>
-                      Port District
-                    </p>
-                  </div>
-                  <p className="text-xs font-mono tabular-nums text-[#D9EEF0]">
-                    28mm · f/2.0 · 1/60s · ISO 800
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Full-width 4-column key specs strip below hero split */}
-          <div className="mt-10 pt-8 border-t border-[#A2E0E8]/14 grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-            <div>
-              <p className="font-mono tabular-nums text-2xl sm:text-3xl font-medium text-[#EEF7F8]">
-                998 cc
-              </p>
-              <p className="text-xs text-[#B4D3D8] mt-1">Inline-four engine</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl sm:text-3xl font-medium text-[#EEF7F8]">
-                143 hp
-              </p>
-              <p className="text-xs text-[#B4D3D8] mt-1">Peak output @ 10,500 rpm</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl sm:text-3xl font-medium text-[#EEF7F8]">
-                104 Nm
-              </p>
-              <p className="text-xs text-[#B4D3D8] mt-1">Max torque @ 8,250 rpm</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl sm:text-3xl font-medium text-[#EEF7F8]">
-                {String(allPhotos.length).padStart(2, '0')} frames
-              </p>
-              <p className="text-xs text-[#B4D3D8] mt-1">
-                {allProjects.length} documented build projects
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Media-First Filterable Photography Gallery */}
+        {/* Portfolio Showcase: Option 1 Collections Cover Grid + Option 3 Compact Top Strip & Contact Sheet */}
         <section
           id="gallery"
-          className="border-t border-[#A2E0E8]/12 max-w-[1280px] mx-auto px-5 sm:px-8 py-20 lg:py-24 scroll-mt-16"
+          className="max-w-[1360px] mx-auto px-5 sm:px-8 pt-8 sm:pt-10 pb-20 lg:pb-24 scroll-mt-16"
         >
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
-            <div>
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
-                Selected Frames
-              </h2>
-              <p className="text-sm text-[#B4D3D8] mt-2">
-                Click any photograph to open the full viewer with location notes and camera settings.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
-              <div
-                role="tablist"
-                aria-label="Filter gallery by location"
-                className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg"
+          {/* Compact Category Strip (Option 3 style: immediate photography above the fold) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#A2E0E8]/14">
+            <div
+              role="tablist"
+              aria-label="Portfolio collections"
+              className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === 'collections'}
+                onClick={() => setActiveView('collections')}
+                className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveView === 'collections'
+                    ? 'text-[#EEF7F8]'
+                    : 'text-[#83AEB5] hover:text-[#D9EEF0]'
+                }`}
               >
-                {filterCategories.map((category) => {
-                  const isActive = activeCategory === category;
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveCategory(category)}
-                      className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'bg-[#D93848] text-white'
-                          : 'text-[#B4D3D8] hover:text-white'
-                      }`}
-                    >
-                      {category}
-                    </button>
-                  );
-                })}
-              </div>
-              {isOwner && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategoryEditorOpen((prev) => !prev);
-                    setCategoryError('');
-                    setNewCategoryInput('');
-                  }}
-                  aria-expanded={categoryEditorOpen}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Category
-                </button>
-              )}
-              <span className="text-xs font-mono tabular-nums text-[#83AEB5] whitespace-nowrap shrink-0 hidden sm:inline">
-                {filteredPhotos.length} {filteredPhotos.length === 1 ? 'frame' : 'frames'}
-              </span>
-            </div>
-          </div>
+                Collections
+                <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]">
+                  {displayedCollections.length}
+                </span>
+                {effectiveView === 'collections' && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                )}
+              </button>
 
-          {isOwner && categoryEditorOpen && (
-            <div className="mb-8 p-4 rounded-xl bg-[#0E3038]/85 border border-[#A2E0E8]/15 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const trimmed = newCategoryInput.trim().slice(0, 32);
-                    if (!trimmed) {
-                      setCategoryError('Enter a category name.');
-                      return;
-                    }
-                    setSavingCategory(true);
-                    setCategoryError('');
-                    void handleAddCategory(trimmed)
-                      .then((saved) => {
-                        setNewCategoryInput('');
-                        setActiveCategory(saved);
-                      })
-                      .catch(() => {
-                        setCategoryError('Could not save category. Verify you are signed in as the owner.');
-                      })
-                      .finally(() => setSavingCategory(false));
-                  }}
-                  className="flex flex-1 items-center gap-2 max-w-md"
-                >
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={newCategoryInput}
-                    onChange={(e) => setNewCategoryInput(e.target.value)}
-                    placeholder="New frame category (e.g. Trackday)"
-                    className="w-full bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-3.5 py-2 text-xs text-[#EEF7F8] placeholder-[#83AEB5] focus:outline-none focus:border-[#D93848] transition-colors"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingCategory}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                  >
-                    {savingCategory ? 'Adding...' : 'Add Category'}
-                  </button>
-                </form>
-                <button
-                  type="button"
-                  onClick={() => setCategoryEditorOpen(false)}
-                  aria-label="Close category manager"
-                  className="self-end sm:self-auto sm:ml-auto p-1.5 text-[#83AEB5] hover:text-white rounded-lg hover:bg-[#174752] transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-              {categoryError && (
-                <p className="text-xs text-red-200">{categoryError}</p>
-              )}
-              {cloudCategories.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#A2E0E8]/10">
-                  <span className="text-[11px] text-[#83AEB5] mr-1">Custom:</span>
-                  {cloudCategories.map((cat) => (
-                    <span
-                      key={cat.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-[#EEF7F8] bg-[#123B45] rounded-md border border-[#A2E0E8]/12"
-                    >
-                      {cat.name}
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteCategory(cat)}
-                        aria-label={`Remove category ${cat.name}`}
-                        className="text-[#83AEB5] hover:text-[#FCA5A5] transition-colors cursor-pointer"
-                      >
-                        <X className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === 'all'}
+                onClick={() => setActiveView('all')}
+                className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveView === 'all'
+                    ? 'text-[#EEF7F8]'
+                    : 'text-[#83AEB5] hover:text-[#D9EEF0]'
+                }`}
+              >
+                All Frames
+                <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]">
+                  {visibleAllPhotos.length}
+                </span>
+                {effectiveView === 'all' && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                )}
+              </button>
 
-          {filteredPhotos.length === 0 ? (
-            <div className="rounded-3xl bg-[#123B45]/65 p-12 text-center">
-              <p className="text-sm text-[#B4D3D8] mb-4">
-                No frames in {activeCategory} yet.
-              </p>
-              {isOwner && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenAddModal('photo')}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer"
-                >
-                  Add First Photo
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-              {filteredPhotos.map((photo, index) => {
-                let colSpanClass = 'md:col-span-6';
-                if (activeCategory === 'All' && index < 6 && cloudPhotos.length === 0) {
-                  const rowPatterns = [
-                    'md:col-span-7',
-                    'md:col-span-5',
-                    'md:col-span-5',
-                    'md:col-span-7',
-                    'md:col-span-7',
-                    'md:col-span-5',
-                  ];
-                  colSpanClass = rowPatterns[index];
-                } else if (
-                  activeCategory === 'All' &&
-                  index >= cloudPhotos.length &&
-                  index < cloudPhotos.length + 6
-                ) {
-                  const rowPatterns = [
-                    'md:col-span-7',
-                    'md:col-span-5',
-                    'md:col-span-5',
-                    'md:col-span-7',
-                    'md:col-span-7',
-                    'md:col-span-5',
-                  ];
-                  colSpanClass = rowPatterns[index - cloudPhotos.length];
-                }
-                const isEngineDetail = photo.id === 'engine-study';
+              <span aria-hidden="true" className="w-px h-3.5 bg-[#A2E0E8]/20 mb-3 shrink-0" />
+
+              {displayedCollections.map((cat) => {
+                const isActive =
+                  effectiveView !== 'collections' &&
+                  effectiveView !== 'all' &&
+                  effectiveView.toLowerCase() === cat.name.toLowerCase();
+                const count = getCollectionCount(cat.name);
                 return (
                   <button
-                    key={photo.id}
+                    key={cat.id}
                     type="button"
-                    onClick={() => setLightboxIndex(index)}
-                    className={`group relative text-left rounded-[28px] overflow-hidden bg-[#0A252C] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D93848] h-[300px] sm:h-[360px] lg:h-[400px] photo-edge-blend ${colSpanClass}`}
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveView(cat.name)}
+                    className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'text-[#EEF7F8]'
+                        : cat.hidden
+                          ? 'text-[#83AEB5]/60 hover:text-[#B4D3D8]'
+                          : 'text-[#83AEB5] hover:text-[#D9EEF0]'
+                    }`}
                   >
-                    <SafeImage
-                      src={photo.imageUrl}
-                      alt={photo.alt}
-                      fallbackTitle={photo.title}
-                      className={`w-full h-full object-cover photo-feathered-mask transition-transform duration-300 ease-out group-hover:scale-[1.03] ${
-                        isEngineDetail ? 'object-[center_42%]' : 'object-center'
-                      }`}
-                    />
-                    <div
-                      className="absolute inset-0 pointer-events-none"
-                      style={{
-                        background:
-                          'radial-gradient(ellipse 92% 88% at 50% 48%, transparent 50%, rgba(10, 37, 44, 0.78) 100%)',
-                      }}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0A252C]/92 via-[#0A252C]/18 to-transparent pointer-events-none" />
-                    <div className="absolute bottom-0 inset-x-0 p-6 flex items-end justify-between gap-4">
-                      <div className="min-w-0">
-                        <h3 className="text-base sm:text-lg font-semibold text-[#EEF7F8] tracking-tight truncate">
-                          {photo.title}
-                        </h3>
-                        <p className="text-xs text-[#CCE4E8] mt-1 truncate">
-                          {photo.location}
-                          <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/50">·</span>
-                          {photo.date}
-                          <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/50">·</span>
-                          <span className="font-mono tabular-nums">{photo.exif.lens}</span>
-                        </p>
-                      </div>
-                      <ArrowUpRight
-                        className="w-4 h-4 text-[#D9EEF0]/80 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0"
-                        aria-hidden="true"
-                      />
-                    </div>
+                    {cat.name}
+                    <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]/80">
+                      {count}
+                    </span>
+                    {isActive && (
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                    )}
                   </button>
                 );
               })}
+            </div>
+
+            {isOwner && (
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto pb-1 sm:pb-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenManageCategories(null)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  Manage Categories
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* VIEW 1: Collections Cover Grid (Option 1) */}
+          {effectiveView === 'collections' ? (
+            <div className="pt-8 sm:pt-10">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                <div>
+                  <h1
+                    className="font-display font-bold tracking-tight text-[#EEF7F8] leading-[1.08]"
+                    style={{ fontSize: 'clamp(2rem, 3.6vw, 3.1rem)', textWrap: 'balance' }}
+                  >
+                    Collections
+                  </h1>
+                  <p className="text-sm text-[#B4D3D8] mt-2">
+                    Honda CB1000R photography archive
+                    <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
+                    <span className="font-mono tabular-nums text-[#CCE4E8]">
+                      {String(visibleAllPhotos.length).padStart(2, '0')} frames
+                    </span>
+                    <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
+                    {allProjects.length} build projects
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('all')}
+                  className="self-start sm:self-auto inline-flex items-center gap-1.5 text-xs font-medium text-[#CCE4E8] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Browse All Frames
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              {displayedCollections.length === 0 ? (
+                <div className="rounded-3xl bg-[#123B45]/55 p-12 text-center">
+                  <p className="text-sm text-[#B4D3D8] mb-4">
+                    No collections published yet.
+                  </p>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenManageCategories(null)}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer"
+                    >
+                      Create First Collection
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                  {displayedCollections.map((cat, idx) => {
+                    const count = getCollectionCount(cat.name);
+                    const coverUrl = getCollectionCover(cat);
+                    const spanClass = getCollectionCardSpan(idx, displayedCollections.length);
+                    const heightClass = getCollectionCardHeight(idx, displayedCollections.length);
+
+                    return (
+                      <div
+                        key={cat.id}
+                        className={`group relative rounded-[26px] overflow-hidden bg-[#0E3038]/80 photo-edge-blend ${spanClass} ${heightClass} ${
+                          cat.hidden ? 'opacity-65 ring-1 ring-[#A2E0E8]/20' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveView(cat.name)}
+                          aria-label={`Open ${cat.name} collection (${count} frames)`}
+                          className="relative w-full h-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D93848]"
+                        >
+                          {coverUrl ? (
+                            <SafeImage
+                              src={coverUrl}
+                              alt={`${cat.name} photography collection cover`}
+                              fallbackTitle={cat.name}
+                              className={`w-full h-full object-cover photo-feathered-mask transition-transform duration-300 ease-out group-hover:scale-[1.03] ${
+                                cat.id === 'default_detail' ? 'object-[center_42%]' : 'object-center'
+                              }`}
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-[#123B45] to-[#0A252C]" />
+                          )}
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{
+                              background:
+                                'radial-gradient(ellipse 92% 88% at 50% 48%, transparent 48%, rgba(10, 37, 44, 0.8) 100%)',
+                            }}
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#0A252C]/92 via-[#0A252C]/24 to-transparent pointer-events-none" />
+
+                          <div className="absolute bottom-0 inset-x-0 p-6 sm:p-7 flex items-end justify-between gap-4 pr-16">
+                            <div className="min-w-0">
+                              <h2 className="text-xl sm:text-2xl font-semibold text-[#EEF7F8] tracking-tight truncate">
+                                {cat.name}
+                              </h2>
+                              <p className="text-xs text-[#CCE4E8] mt-1.5 line-clamp-1">
+                                <span className="font-mono tabular-nums">
+                                  {String(count).padStart(2, '0')} {count === 1 ? 'frame' : 'frames'}
+                                </span>
+                                {cat.hidden && (
+                                  <>
+                                    <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">·</span>
+                                    <span className="inline-flex items-center gap-1 text-[#FCA5A5]">
+                                      <EyeOff className="w-3 h-3" aria-hidden="true" />
+                                      Hidden
+                                    </span>
+                                  </>
+                                )}
+                                {cat.description && (
+                                  <>
+                                    <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">·</span>
+                                    {cat.description}
+                                  </>
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </button>
+
+                        {/* Owner quick-edit affordance (sibling button for valid HTML) */}
+                        {isOwner ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenManageCategories(cat.id)}
+                            aria-label={`Edit ${cat.name} category`}
+                            title={`Edit ${cat.name}`}
+                            className="absolute bottom-6 right-6 z-10 p-2 text-[#EEF7F8]/90 hover:text-white bg-[#0A252C]/75 hover:bg-[#174752] rounded-xl backdrop-blur-sm transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <ArrowUpRight
+                            className="absolute bottom-7 right-6 z-10 w-4 h-4 text-[#D9EEF0]/80 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform pointer-events-none"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* VIEW 2: Contact Sheet Grid (Option 3) */
+            <div className="pt-8 sm:pt-10">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-9">
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('collections')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#83AEB5] hover:text-[#EEF7F8] transition-colors mb-3 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Back to Collections
+                  </button>
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h1
+                      className="font-display font-bold tracking-tight text-[#EEF7F8] leading-tight"
+                      style={{ fontSize: 'clamp(1.85rem, 3.2vw, 2.75rem)' }}
+                    >
+                      {effectiveView === 'all' ? 'All Frames' : effectiveView}
+                    </h1>
+                    <span className="font-mono text-xs tabular-nums text-[#83AEB5]">
+                      {String(contactSheetPhotos.length).padStart(2, '0')}{' '}
+                      {contactSheetPhotos.length === 1 ? 'frame' : 'frames'}
+                    </span>
+                    {activeCollection?.hidden && (
+                      <span className="inline-flex items-center gap-1 text-xs text-[#FCA5A5]">
+                        <EyeOff className="w-3 h-3" aria-hidden="true" />
+                        Hidden from visitors
+                      </span>
+                    )}
+                  </div>
+                  {activeCollection?.description && (
+                    <p className="text-sm text-[#B4D3D8] mt-1.5 max-w-[62ch]">
+                      {activeCollection.description}
+                    </p>
+                  )}
+                </div>
+
+                {isOwner && (
+                  <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-end">
+                    {activeCollection && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenManageCategories(activeCollection.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        Edit Category
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddModal('photo')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      Add Photo
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {contactSheetPhotos.length === 0 ? (
+                <div className="rounded-3xl bg-[#123B45]/55 p-14 text-center">
+                  <p className="text-sm text-[#B4D3D8] mb-4">
+                    No frames in {effectiveView === 'all' ? 'the archive' : effectiveView} yet.
+                  </p>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddModal('photo')}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer"
+                    >
+                      Add First Photo
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-7 gap-y-9">
+                  {contactSheetPhotos.map((photo, index) => {
+                    const isEngineDetail = photo.id === 'engine-study';
+                    return (
+                      <button
+                        key={photo.id}
+                        type="button"
+                        onClick={() => setLightboxIndex(index)}
+                        className="group text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D93848] rounded-2xl"
+                      >
+                        <div className="relative aspect-[4/3] w-full rounded-[20px] overflow-hidden bg-[#0E3038] photo-edge-blend">
+                          <SafeImage
+                            src={photo.imageUrl}
+                            alt={photo.alt}
+                            fallbackTitle={photo.title}
+                            className={`w-full h-full object-cover photo-feathered-mask transition-transform duration-300 ease-out group-hover:scale-[1.03] ${
+                              isEngineDetail ? 'object-[center_42%]' : 'object-center'
+                            }`}
+                          />
+                        </div>
+                        <div className="mt-3 px-0.5 space-y-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <h3 className="text-sm font-medium text-[#EEF7F8] group-hover:text-white truncate">
+                              <span className="font-mono tabular-nums text-[#83AEB5] mr-2">
+                                {String(index + 1).padStart(2, '0')}
+                              </span>
+                              {photo.title}
+                            </h3>
+                            <span className="font-mono text-[11px] tabular-nums text-[#83AEB5] shrink-0">
+                              {formatExifShort(photo)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#83AEB5] truncate">
+                            {photo.location}
+                            <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/35">·</span>
+                            {photo.date}
+                            {effectiveView === 'all' && (
+                              <>
+                                <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/35">·</span>
+                                {photo.category}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -944,7 +1308,7 @@ export default function App() {
           id="projects"
           className="border-t border-[#A2E0E8]/14 bg-[#0E3038]/68 backdrop-blur-[1px] scroll-mt-16"
         >
-          <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-20 lg:py-24">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-20 lg:py-24">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 mb-12">
               <div>
                 <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
@@ -1003,9 +1367,7 @@ export default function App() {
                     <div key={project.id} className="py-5 sm:py-6">
                       <button
                         type="button"
-                        onClick={() =>
-                          setExpandedProjectId(isOpen ? '' : project.id)
-                        }
+                        onClick={() => setExpandedProjectId(isOpen ? '' : project.id)}
                         aria-expanded={isOpen}
                         className="w-full flex items-start justify-between gap-4 text-left cursor-pointer group"
                       >
@@ -1110,83 +1472,30 @@ export default function App() {
             </div>
           </div>
         </section>
-
-        {/* Machine & Camera Specs */}
-        <section id="machine" className="max-w-[1280px] mx-auto px-5 sm:px-8 py-20 lg:py-24 scroll-mt-16">
-          <div className="mb-12">
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
-              Machine &amp; Camera Kit
-            </h2>
-            <p className="text-sm text-[#B4D3D8] mt-2">
-              Everything fitted to the bike and packed into a compact tank bag for day rides.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16">
-            <div>
-              <h3 className="text-base font-semibold text-[#EEF7F8] pb-4 border-b border-[#A2E0E8]/20">
-                Honda CB1000R Setup
-              </h3>
-              <dl className="divide-y divide-[#A2E0E8]/12">
-                {BIKE_SPECS.map((spec) => (
-                  <div
-                    key={spec.label}
-                    className="py-3.5 flex items-baseline justify-between gap-6 text-sm"
-                  >
-                    <dt className="text-[#B4D3D8] shrink-0">{spec.label}</dt>
-                    <dd className="text-right text-[#EEF7F8] font-mono text-xs sm:text-[13px] tabular-nums">
-                      {spec.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="text-base font-semibold text-[#EEF7F8] pb-4 border-b border-[#A2E0E8]/20">
-                Field Photography Kit
-              </h3>
-              <dl className="divide-y divide-[#A2E0E8]/12">
-                {CAMERA_SPECS.map((spec) => (
-                  <div
-                    key={spec.label}
-                    className="py-3.5 flex items-baseline justify-between gap-6 text-sm"
-                  >
-                    <dt className="text-[#B4D3D8] shrink-0">{spec.label}</dt>
-                    <dd className="text-right text-[#EEF7F8] font-mono text-xs sm:text-[13px] tabular-nums">
-                      {spec.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-        </section>
       </main>
 
-      {/* Quiet Editorial Footer with discreet Owner Sign-In (no CB1000R Journal text) */}
+      {/* Quiet Editorial Footer with discreet Owner Sign-In */}
       <footer className="relative z-10 border-t border-[#A2E0E8]/14 bg-[#0E3038]/72 backdrop-blur-[2px]">
-        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#83AEB5]">
+        <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#83AEB5]">
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
             <p className="text-[#B4D3D8] font-medium">
               Personal Motorcycle Photography &amp; Build Log
             </p>
-            {authMessage && (
-              <span className="text-[#FCA5A5]">{authMessage}</span>
-            )}
+            {authMessage && <span className="text-[#FCA5A5]">{authMessage}</span>}
           </div>
           <div className="flex items-center gap-6">
-            <a href="#gallery" className="hover:text-[#EEF7F8] transition-colors">
+            <a
+              href="#gallery"
+              onClick={() => setActiveView('collections')}
+              className="hover:text-[#EEF7F8] transition-colors"
+            >
               Gallery
             </a>
             <a href="#projects" className="hover:text-[#EEF7F8] transition-colors">
               Projects
             </a>
-            <a href="#machine" className="hover:text-[#EEF7F8] transition-colors">
-              Machine
-            </a>
-            {authReady && (
-              isOwner ? (
+            {authReady &&
+              (isOwner ? (
                 <button
                   type="button"
                   onClick={() => void handleOwnerSignOut()}
@@ -1203,26 +1512,27 @@ export default function App() {
                 >
                   {signingIn ? 'Signing In...' : 'Owner Sign In'}
                 </button>
-              )
-            )}
+              ))}
           </div>
         </div>
       </footer>
 
       <LightboxModal
         photo={activeLightboxPhoto}
-        photos={filteredPhotos}
+        photos={contactSheetPhotos}
         currentIndex={lightboxIndex ?? 0}
         onClose={() => setLightboxIndex(null)}
         onSelectIndex={(index) => setLightboxIndex(index)}
         onPrev={() =>
           setLightboxIndex((prev) =>
-            prev === null ? null : (prev - 1 + filteredPhotos.length) % filteredPhotos.length
+            prev === null
+              ? null
+              : (prev - 1 + contactSheetPhotos.length) % contactSheetPhotos.length
           )
         }
         onNext={() =>
           setLightboxIndex((prev) =>
-            prev === null ? null : (prev + 1) % filteredPhotos.length
+            prev === null ? null : (prev + 1) % contactSheetPhotos.length
           )
         }
         onEdit={isOwner ? handleOpenEditPhoto : undefined}
@@ -1231,12 +1541,34 @@ export default function App() {
       />
 
       {isOwner && (
+        <ManageCategoriesDrawer
+          isOpen={drawerOpen}
+          categories={activeCollections}
+          removedBuiltIns={removedBuiltIns}
+          allPhotos={allPhotos}
+          initialEditCategoryId={drawerEditCategoryId}
+          onClose={() => {
+            setDrawerOpen(false);
+            setDrawerEditCategoryId(null);
+          }}
+          onAddCategory={handleAddCategory}
+          onUpdateCategory={handleUpdateCategory}
+          onToggleVisibility={handleToggleCategoryVisibility}
+          onReorderCategories={handleReorderCategories}
+          onDeleteCategory={handleDeleteCategory}
+          onResetBuiltIn={handleResetBuiltInCategory}
+          onRestoreBuiltIn={handleRestoreBuiltInCategory}
+        />
+      )}
+
+      {isOwner && (
         <AddEntryModal
           isOpen={modalOpen}
           initialTab={modalInitialTab}
           editingProject={editingProject}
           editingPhoto={editingPhoto}
-          categories={availableCategories}
+          defaultPhotoCategory={activeCollection?.name}
+          categories={availableCategoryNames}
           onAddCategory={handleAddCategory}
           onClose={() => {
             setModalOpen(false);

@@ -157,9 +157,25 @@ service cloud.firestore {
     function isValidCategory(data, docId) {
       return data is map
         && data.keys().hasAll(['id', 'name', 'isPublic', 'authorId', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'isPublic', 'authorId', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'description',
+          'coverImageUrl',
+          'order',
+          'hidden',
+          'removed',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
         && data.id is string && data.id == docId && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 32
+        && (!('description' in data) || (data.description is string && data.description.size() <= 160))
+        && (!('coverImageUrl' in data) || (data.coverImageUrl is string && (data.coverImageUrl == '' || isValidImageUrl(data.coverImageUrl))))
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
+        && (!('hidden' in data) || data.hidden is bool)
+        && (!('removed' in data) || data.removed is bool)
         && data.isPublic is bool && data.isPublic == true
         && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
         && data.createdAt is timestamp;
@@ -236,11 +252,25 @@ service cloud.firestore {
       allow get: if isValidId(categoryId) && existing().isPublic == true;
       allow list: if resource.data.isPublic == true;
 
-      // Owner-only creation and removal
+      // Owner-only creation, updates, and removal
       allow create: if isVerifiedOwner()
         && isValidId(categoryId)
         && isValidCategory(incoming(), categoryId)
         && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidId(categoryId)
+        && isValidCategory(incoming(), categoryId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'coverImageUrl',
+          'order',
+          'hidden',
+          'removed'
+        ]);
 
       allow delete: if isVerifiedOwner()
         && isValidId(categoryId);

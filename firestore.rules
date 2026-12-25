@@ -89,7 +89,7 @@ service cloud.firestore {
         ])
         && data.id is string && data.id == docId && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.category is string && data.category in ['Alpine', 'Urban', 'Coast', 'Forest', 'Detail']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 32
         && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
         && data.region is string && data.region.size() >= 1 && data.region.size() <= 120
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
@@ -148,6 +148,17 @@ service cloud.firestore {
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
         && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 2000
         && data.parts is list && data.parts.size() >= 1 && data.parts.size() <= 20 && data.parts[0] is string
+        && data.isPublic is bool && data.isPublic == true
+        && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data, docId) {
+      return data is map
+        && data.keys().hasAll(['id', 'name', 'isPublic', 'authorId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'isPublic', 'authorId', 'createdAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 32
         && data.isPublic is bool && data.isPublic == true
         && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
         && data.createdAt is timestamp;
@@ -217,6 +228,21 @@ service cloud.firestore {
 
       allow delete: if isVerifiedOwner()
         && isValidId(projectId);
+    }
+
+    match /categories/{categoryId} {
+      // Public read-only gallery filter categories (zero PII)
+      allow get: if isValidId(categoryId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+
+      // Owner-only creation and removal
+      allow create: if isVerifiedOwner()
+        && isValidId(categoryId)
+        && isValidCategory(incoming(), categoryId)
+        && incoming().createdAt == request.time;
+
+      allow delete: if isVerifiedOwner()
+        && isValidId(categoryId);
     }
   }
 }

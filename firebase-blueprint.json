@@ -20,8 +20,9 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Alpine", "Urban", "Coast", "Forest", "Detail"],
-          "description": "Location or subject category."
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Location or subject category (built-in or owner-created)."
         },
         "location": {
           "type": "string",
@@ -202,6 +203,42 @@
         "authorId",
         "createdAt"
       ]
+    },
+    "FrameCategory": {
+      "title": "FrameCategory",
+      "description": "A custom gallery frame category created by the site owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Display label for the gallery frame category."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true for published public category tabs."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner who created this category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation."
+        }
+      },
+      "required": ["id", "name", "isPublic", "authorId", "createdAt"]
     }
   },
   "firestore": {
@@ -212,6 +249,10 @@
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/BuildProject" },
       "description": "Published CB1000R build projects viewable by all visitors; writable strictly by the verified owner account."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/FrameCategory" },
+      "description": "Custom gallery frame categories viewable by all visitors; writable strictly by the verified owner account."
     }
   }
 }

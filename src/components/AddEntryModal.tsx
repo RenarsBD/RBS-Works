@@ -6,6 +6,8 @@ interface AddEntryModalProps {
   isOpen: boolean;
   initialTab?: 'photo' | 'project';
   editingProject?: BuildProject | null;
+  categories: string[];
+  onAddCategory?: (name: string) => Promise<string>;
   onClose: () => void;
   onAddPhoto: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   onAddProject: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
@@ -13,7 +15,6 @@ interface AddEntryModalProps {
   nextProjectIndex: number;
 }
 
-const CATEGORIES: PhotoCategory[] = ['Alpine', 'Urban', 'Coast', 'Forest', 'Detail'];
 const STATUSES: ProjectStatus[] = ['Completed', 'Installed', 'In Progress'];
 const MAX_IMAGE_DATA_LENGTH = 620000;
 
@@ -67,6 +68,8 @@ export function AddEntryModal({
   isOpen,
   initialTab = 'photo',
   editingProject = null,
+  categories,
+  onAddCategory,
   onClose,
   onAddPhoto,
   onAddProject,
@@ -80,7 +83,10 @@ export function AddEntryModal({
 
   // Photo state
   const [photoTitle, setPhotoTitle] = useState('');
-  const [photoCategory, setPhotoCategory] = useState<PhotoCategory>('Urban');
+  const [photoCategory, setPhotoCategory] = useState<PhotoCategory>(() => categories[0] ?? 'Urban');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
   const [photoLocation, setPhotoLocation] = useState('');
   const [photoRegion, setPhotoRegion] = useState('');
   const [photoDate, setPhotoDate] = useState(() =>
@@ -382,18 +388,94 @@ export function AddEntryModal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#B4D3D8] mb-1.5">Category</label>
-                <select
-                  value={photoCategory}
-                  onChange={(e) => setPhotoCategory(e.target.value as PhotoCategory)}
-                  className={inputClass}
-                >
-                  {CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs text-[#B4D3D8]">Category</label>
+                  {onAddCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategory((prev) => !prev);
+                        setNewCategoryName('');
+                        setError('');
+                      }}
+                      className="text-[11px] font-medium text-[#9EE2EC] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {addingCategory ? 'Cancel' : '+ New category'}
+                    </button>
+                  )}
+                </div>
+                {addingCategory && onAddCategory ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const trimmed = newCategoryName.trim().slice(0, 32);
+                          if (!trimmed) {
+                            setError('Please enter a category name.');
+                            return;
+                          }
+                          setSavingCategory(true);
+                          setError('');
+                          void onAddCategory(trimmed)
+                            .then((saved) => {
+                              setPhotoCategory(saved);
+                              setNewCategoryName('');
+                              setAddingCategory(false);
+                            })
+                            .catch(() => {
+                              setError('Could not add category. Please verify you are signed in as the owner.');
+                            })
+                            .finally(() => setSavingCategory(false));
+                        }
+                      }}
+                      placeholder="e.g. Trackday"
+                      className={inputClass}
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCategory}
+                      onClick={() => {
+                        const trimmed = newCategoryName.trim().slice(0, 32);
+                        if (!trimmed) {
+                          setError('Please enter a category name.');
+                          return;
+                        }
+                        setSavingCategory(true);
+                        setError('');
+                        void onAddCategory(trimmed)
+                          .then((saved) => {
+                            setPhotoCategory(saved);
+                            setNewCategoryName('');
+                            setAddingCategory(false);
+                          })
+                          .catch(() => {
+                            setError('Could not add category. Please verify you are signed in as the owner.');
+                          })
+                          .finally(() => setSavingCategory(false));
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      {savingCategory ? '...' : 'Add'}
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={categories.includes(photoCategory) ? photoCategory : (categories[0] ?? 'Urban')}
+                    onChange={(e) => setPhotoCategory(e.target.value)}
+                    className={inputClass}
+                  >
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 

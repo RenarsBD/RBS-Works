@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { ArrowRight, ArrowUpRight, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   BIKE_SPECS,
   CAMERA_SPECS,
@@ -22,7 +22,7 @@ import {
   INITIAL_PROJECTS,
   PHOTO_CATEGORIES,
 } from './data/archive';
-import type { BuildProject, PhotoCategory, PhotoFrame } from './types';
+import type { BuildProject, FrameCategory, PhotoCategory, PhotoFrame } from './types';
 import {
   OperationType,
   auth,
@@ -45,7 +45,12 @@ export default function App() {
 
   const [cloudPhotos, setCloudPhotos] = useState<PhotoFrame[]>([]);
   const [cloudProjects, setCloudProjects] = useState<BuildProject[]>([]);
+  const [cloudCategories, setCloudCategories] = useState<FrameCategory[]>([]);
   const [activeCategory, setActiveCategory] = useState<'All' | PhotoCategory>('All');
+  const [categoryEditorOpen, setCategoryEditorOpen] = useState(false);
+  const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [expandedProjectId, setExpandedProjectId] = useState<string>(INITIAL_PROJECTS[0].id);
   const [modalOpen, setModalOpen] = useState(false);
@@ -115,6 +120,30 @@ export default function App() {
           // Leave built-in projects visible if offline or rules still propagating
         }
       }
+
+      try {
+        const categoriesQuery = query(
+          collection(db, 'categories'),
+          where('isPublic', '==', true),
+          limit(100)
+        );
+        const categoriesSnap = await getDocs(categoriesQuery);
+        if (active) {
+          const loadedCategories: FrameCategory[] = categoriesSnap.docs
+            .map((snapshot) => {
+              const data = snapshot.data() as FrameCategory;
+              return { ...data, id: snapshot.id, isCustom: true };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name));
+          setCloudCategories(loadedCategories);
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'categories');
+        } catch {
+          // Keep default categories visible if offline or rules still propagating
+        }
+      }
     }
 
     void loadSharedArchive();
@@ -124,6 +153,25 @@ export default function App() {
   }, []);
 
   const allPhotos = useMemo(() => [...cloudPhotos, ...INITIAL_PHOTOS], [cloudPhotos]);
+  const availableCategories = useMemo(() => {
+    const base = PHOTO_CATEGORIES.filter((c) => c !== 'All') as string[];
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    const extras: string[] = [];
+    for (const cat of cloudCategories) {
+      const trimmed = cat.name.trim();
+      if (trimmed && !seen.has(trimmed.toLowerCase())) {
+        seen.add(trimmed.toLowerCase());
+        extras.push(trimmed);
+      }
+    }
+    return [...base, ...extras];
+  }, [cloudCategories]);
+
+  const filterCategories = useMemo(
+    () => ['All', ...availableCategories],
+    [availableCategories]
+  );
+
   const allProjects = useMemo(() => {
     const cloudMap = new Map(cloudProjects.map((project) => [project.id, project]));
     const initialIds = new Set(INITIAL_PROJECTS.map((project) => project.id));
@@ -185,8 +233,63 @@ export default function App() {
   const handleOwnerSignOut = async () => {
     setAuthMessage('');
     setEditingProject(null);
+    setCategoryEditorOpen(false);
     setModalOpen(false);
     await signOutOwner();
+  };
+
+  const handleAddCategory = async (rawName: string): Promise<string> => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const name = rawName.trim().slice(0, 32);
+    if (!name) {
+      throw new Error('Category name is required.');
+    }
+    const existing = filterCategories.find(
+      (cat) => cat.toLowerCase() === name.toLowerCase()
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+    const id = `cat_${Date.now()}${slug ? `_${slug}` : ''}`;
+    const payload = {
+      id,
+      name,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'categories', id), payload);
+      setCloudCategories((prev) =>
+        [...prev, { id, name, isPublic: true, authorId: currentUser.uid, isCustom: true }].sort(
+          (a, b) => a.name.localeCompare(b.name)
+        )
+      );
+      return name;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `categories/${id}`);
+    }
+  };
+
+  const handleDeleteCategory = async (category: FrameCategory) => {
+    if (!isOwner) return;
+    try {
+      await deleteDoc(doc(db, 'categories', category.id));
+      setCloudCategories((prev) => prev.filter((item) => item.id !== category.id));
+      if (activeCategory.toLowerCase() === category.name.toLowerCase()) {
+        setActiveCategory('All');
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `categories/${category.id}`);
+    }
   };
 
   const handleOpenAddModal = (tab: 'photo' | 'project') => {
@@ -529,13 +632,13 @@ export default function App() {
               </p>
             </div>
 
-            <div className="flex items-center gap-4 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
               <div
                 role="tablist"
                 aria-label="Filter gallery by location"
                 className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg"
               >
-                {PHOTO_CATEGORIES.map((category) => {
+                {filterCategories.map((category) => {
                   const isActive = activeCategory === category;
                   return (
                     <button
@@ -555,11 +658,103 @@ export default function App() {
                   );
                 })}
               </div>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryEditorOpen((prev) => !prev);
+                    setCategoryError('');
+                    setNewCategoryInput('');
+                  }}
+                  aria-expanded={categoryEditorOpen}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Category
+                </button>
+              )}
               <span className="text-xs font-mono tabular-nums text-[#83AEB5] whitespace-nowrap shrink-0 hidden sm:inline">
                 {filteredPhotos.length} {filteredPhotos.length === 1 ? 'frame' : 'frames'}
               </span>
             </div>
           </div>
+
+          {isOwner && categoryEditorOpen && (
+            <div className="mb-8 p-4 rounded-xl bg-[#0E3038]/85 border border-[#A2E0E8]/15 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = newCategoryInput.trim().slice(0, 32);
+                    if (!trimmed) {
+                      setCategoryError('Enter a category name.');
+                      return;
+                    }
+                    setSavingCategory(true);
+                    setCategoryError('');
+                    void handleAddCategory(trimmed)
+                      .then((saved) => {
+                        setNewCategoryInput('');
+                        setActiveCategory(saved);
+                      })
+                      .catch(() => {
+                        setCategoryError('Could not save category. Verify you are signed in as the owner.');
+                      })
+                      .finally(() => setSavingCategory(false));
+                  }}
+                  className="flex flex-1 items-center gap-2 max-w-md"
+                >
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={newCategoryInput}
+                    onChange={(e) => setNewCategoryInput(e.target.value)}
+                    placeholder="New frame category (e.g. Trackday)"
+                    className="w-full bg-[#123B45] border border-[#A2E0E8]/15 rounded-lg px-3.5 py-2 text-xs text-[#EEF7F8] placeholder-[#83AEB5] focus:outline-none focus:border-[#D93848] transition-colors"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingCategory}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    {savingCategory ? 'Adding...' : 'Add Category'}
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  onClick={() => setCategoryEditorOpen(false)}
+                  aria-label="Close category manager"
+                  className="self-end sm:self-auto sm:ml-auto p-1.5 text-[#83AEB5] hover:text-white rounded-lg hover:bg-[#174752] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              {categoryError && (
+                <p className="text-xs text-red-200">{categoryError}</p>
+              )}
+              {cloudCategories.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#A2E0E8]/10">
+                  <span className="text-[11px] text-[#83AEB5] mr-1">Custom:</span>
+                  {cloudCategories.map((cat) => (
+                    <span
+                      key={cat.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-[#EEF7F8] bg-[#123B45] rounded-md border border-[#A2E0E8]/12"
+                    >
+                      {cat.name}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCategory(cat)}
+                        aria-label={`Remove category ${cat.name}`}
+                        className="text-[#83AEB5] hover:text-[#FCA5A5] transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {filteredPhotos.length === 0 ? (
             <div className="rounded-3xl bg-[#123B45]/65 p-12 text-center">
@@ -948,6 +1143,8 @@ export default function App() {
           isOpen={modalOpen}
           initialTab={modalInitialTab}
           editingProject={editingProject}
+          categories={availableCategories}
+          onAddCategory={handleAddCategory}
           onClose={() => {
             setModalOpen(false);
             setEditingProject(null);

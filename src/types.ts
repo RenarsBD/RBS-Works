@@ -1,4 +1,21 @@
-export type PhotoCategory = 'Alpine' | 'Urban' | 'Coast' | 'Forest' | 'Detail';
+export const DEFAULT_PHOTO_CATEGORIES = [
+  'Alpine',
+  'Urban',
+  'Coast',
+  'Forest',
+  'Detail',
+] as const;
+
+export type PhotoCategory = string;
+
+export interface FrameCategory {
+  id: string;
+  name: string;
+  isCustom?: boolean;
+  isPublic?: boolean;
+  authorId?: string;
+  createdAt?: unknown;
+}
 
 export interface CameraExif {
   camera: string;

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from 'lucide-react';
 import type { PhotoFrame } from '../types';
 import { SafeImage } from './SafeImage';
 
@@ -11,7 +11,9 @@ interface LightboxModalProps {
   onSelectIndex: (index: number) => void;
   onPrev: () => void;
   onNext: () => void;
+  onEdit?: (photo: PhotoFrame) => void;
   onDeleteCustom?: (id: string) => void;
+  isBuiltInPhoto?: (id: string) => boolean;
 }
 
 export function LightboxModal({
@@ -22,7 +24,9 @@ export function LightboxModal({
   onSelectIndex,
   onPrev,
   onNext,
+  onEdit,
   onDeleteCustom,
+  isBuiltInPhoto,
 }: LightboxModalProps) {
   useEffect(() => {
     if (!photo) return;
@@ -88,11 +92,23 @@ export function LightboxModal({
                 </button>
               </>
             )}
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(photo)}
+                aria-label="Edit photo"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#EEF7F8] hover:text-white bg-[#174752] hover:bg-[#1E5966] rounded-xl transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Edit</span>
+              </button>
+            )}
             {photo.isCustom && onDeleteCustom && (
               <button
                 type="button"
                 onClick={() => onDeleteCustom(photo.id)}
-                aria-label="Remove custom photo"
+                title={isBuiltInPhoto?.(photo.id) ? 'Reset to default' : 'Remove custom photo'}
+                aria-label={isBuiltInPhoto?.(photo.id) ? 'Reset photo to default' : 'Remove custom photo'}
                 className="p-2 text-[#FCA5A5] hover:text-red-200 hover:bg-red-500/15 rounded-xl transition-colors cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />

@@ -46,8 +46,8 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 650000,
-          "pattern": "^(https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$",
-          "description": "HTTPS image URL or compressed base64 image data URI."
+          "pattern": "^(https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+|/(src/)?assets/[a-zA-Z0-9_\\-./]+)$",
+          "description": "HTTPS image URL, compressed base64 image data URI, or bundled relative asset path."
         },
         "alt": {
           "type": "string",

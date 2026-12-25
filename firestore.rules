@@ -40,6 +40,7 @@ service cloud.firestore {
         && (
           url.matches('^https://[^\\s]+$')
           || url.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+          || (!url.matches('.*\\.\\..*') && url.matches('^/(src/)?assets/[a-zA-Z0-9_\\-./]+$'))
         );
     }
 

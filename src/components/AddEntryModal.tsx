@@ -6,10 +6,12 @@ interface AddEntryModalProps {
   isOpen: boolean;
   initialTab?: 'photo' | 'project';
   editingProject?: BuildProject | null;
+  editingPhoto?: PhotoFrame | null;
   categories: string[];
   onAddCategory?: (name: string) => Promise<string>;
   onClose: () => void;
   onAddPhoto: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
+  onUpdatePhoto?: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   onAddProject: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   onUpdateProject?: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   nextProjectIndex: number;
@@ -61,6 +63,9 @@ function isValidImageUrlInput(url: string): boolean {
   if (/^data:image\/(jpeg|jpg|png|webp);base64,/.test(url) && url.length <= MAX_IMAGE_DATA_LENGTH) {
     return true;
   }
+  if (!url.includes('..') && /^\/(src\/)?assets\/[a-zA-Z0-9_\-./]+$/.test(url)) {
+    return true;
+  }
   return false;
 }
 
@@ -68,16 +73,22 @@ export function AddEntryModal({
   isOpen,
   initialTab = 'photo',
   editingProject = null,
+  editingPhoto = null,
   categories,
   onAddCategory,
   onClose,
   onAddPhoto,
+  onUpdatePhoto,
   onAddProject,
   onUpdateProject,
   nextProjectIndex,
 }: AddEntryModalProps) {
   const isEditingProject = Boolean(editingProject);
-  const [tab, setTab] = useState<'photo' | 'project'>(isEditingProject ? 'project' : initialTab);
+  const isEditingPhoto = Boolean(editingPhoto);
+  const isEditing = isEditingProject || isEditingPhoto;
+  const [tab, setTab] = useState<'photo' | 'project'>(
+    isEditingProject ? 'project' : isEditingPhoto ? 'photo' : initialTab
+  );
   const [error, setError] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -89,6 +100,7 @@ export function AddEntryModal({
   const [savingCategory, setSavingCategory] = useState(false);
   const [photoLocation, setPhotoLocation] = useState('');
   const [photoRegion, setPhotoRegion] = useState('');
+  const [photoCoordinates, setPhotoCoordinates] = useState('');
   const [photoDate, setPhotoDate] = useState(() =>
     new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
   );
@@ -117,6 +129,8 @@ export function AddEntryModal({
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setAddingCategory(false);
+    setNewCategoryName('');
     if (editingProject) {
       setTab('project');
       setProjIndex(editingProject.index);
@@ -129,8 +143,36 @@ export function AddEntryModal({
       setProjSummary(editingProject.summary);
       setProjNotes(editingProject.notes);
       setProjParts(editingProject.parts.join('\n'));
+    } else if (editingPhoto) {
+      setTab('photo');
+      setPhotoTitle(editingPhoto.title);
+      setPhotoCategory(editingPhoto.category);
+      setPhotoLocation(editingPhoto.location);
+      setPhotoRegion(editingPhoto.region);
+      setPhotoCoordinates(editingPhoto.coordinates ?? '');
+      setPhotoDate(editingPhoto.date);
+      setPhotoUrl(editingPhoto.imageUrl);
+      setPhotoCaption(editingPhoto.caption);
+      setCamera(editingPhoto.exif.camera);
+      setLens(editingPhoto.exif.lens);
+      setAperture(editingPhoto.exif.aperture);
+      setShutter(editingPhoto.exif.shutter);
+      setIso(editingPhoto.exif.iso);
     } else {
       setTab(initialTab);
+      setPhotoTitle('');
+      setPhotoCategory(categories[0] ?? 'Urban');
+      setPhotoLocation('');
+      setPhotoRegion('');
+      setPhotoCoordinates('');
+      setPhotoDate(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+      setPhotoUrl('');
+      setPhotoCaption('');
+      setCamera('Sony A7 IV');
+      setLens('35mm f/1.8');
+      setAperture('f/2.8');
+      setShutter('1/125s');
+      setIso('400');
       setProjIndex(String(nextProjectIndex).padStart(2, '0'));
       setProjTitle('');
       setProjCategory('Chassis & Handling');
@@ -142,7 +184,7 @@ export function AddEntryModal({
       setProjNotes('');
       setProjParts('');
     }
-  }, [initialTab, isOpen, editingProject, nextProjectIndex]);
+  }, [initialTab, isOpen, editingProject, editingPhoto, nextProjectIndex, categories]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -217,8 +259,9 @@ export function AddEntryModal({
       return;
     }
 
-    const newPhoto: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'> = {
-      id: `photo_${Date.now()}`,
+    const coordinates = photoCoordinates.trim().slice(0, 80);
+    const photoPayload: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'> = {
+      id: editingPhoto ? editingPhoto.id : `photo_${Date.now()}`,
       title,
       category: photoCategory,
       location,
@@ -226,8 +269,10 @@ export function AddEntryModal({
       date,
       imageUrl: url,
       alt: `${title} — Honda CB1000R photographed at ${location}`.slice(0, 240),
-      aspectClass: 'aspect-[4/3]',
+      aspectClass: editingPhoto?.aspectClass ?? 'aspect-[4/3]',
+      featuredSpan: editingPhoto?.featuredSpan,
       caption,
+      coordinates: coordinates || undefined,
       exif: {
         camera: (camera.trim() || 'Mirrorless').slice(0, 80),
         lens: (lens.trim() || '35mm').slice(0, 80),
@@ -235,13 +280,17 @@ export function AddEntryModal({
         shutter: (shutter.trim() || '1/125s').slice(0, 24),
         iso: (iso.trim() || '400').slice(0, 24),
       },
-      isCustom: true,
+      isCustom: editingPhoto ? editingPhoto.isCustom : true,
     };
 
     setSubmitting(true);
     setError('');
     try {
-      await onAddPhoto(newPhoto);
+      if (editingPhoto && onUpdatePhoto) {
+        await onUpdatePhoto(photoPayload);
+      } else {
+        await onAddPhoto(photoPayload);
+      }
       resetPhotoForm();
       onClose();
     } catch {
@@ -309,7 +358,7 @@ export function AddEntryModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isEditingProject ? 'Edit Project' : 'Add Entry'}
+      aria-label={isEditingProject ? 'Edit Project' : isEditingPhoto ? 'Edit Photo' : 'Add Entry'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#06181D]/66 backdrop-blur-sm p-4"
       onClick={() => !submitting && onClose()}
     >
@@ -319,7 +368,7 @@ export function AddEntryModal({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#A2E0E8]/12">
           <h2 className="text-lg font-semibold text-[#EEF7F8] tracking-tight">
-            {isEditingProject ? 'Edit Project' : 'Add Entry'}
+            {isEditingProject ? 'Edit Project' : isEditingPhoto ? 'Edit Photo' : 'Add Entry'}
           </h2>
           <button
             type="button"
@@ -332,7 +381,7 @@ export function AddEntryModal({
           </button>
         </div>
 
-        {!isEditingProject && (
+        {!isEditing && (
           <div className="px-6 pt-5">
             <div className="inline-flex items-center gap-1 p-1 bg-[#123B45] rounded-lg border border-[#A2E0E8]/10">
               <button
@@ -558,6 +607,20 @@ export function AddEntryModal({
             </div>
 
             <div>
+              <label className="block text-xs text-[#B4D3D8] mb-1.5">
+                Coordinates (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={photoCoordinates}
+                onChange={(e) => setPhotoCoordinates(e.target.value)}
+                placeholder="56.9496° N, 24.1052° E"
+                className={`${inputClass} font-mono tabular-nums`}
+              />
+            </div>
+
+            <div>
               <label className="block text-xs text-[#B4D3D8] mb-1.5">Field Notes</label>
               <textarea
                 rows={2}
@@ -629,7 +692,11 @@ export function AddEntryModal({
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
-                {submitting ? 'Saving...' : 'Save Photo'}
+                {submitting
+                  ? 'Saving...'
+                  : isEditingPhoto
+                    ? 'Save Changes'
+                    : 'Save Photo'}
               </button>
             </div>
           </form>

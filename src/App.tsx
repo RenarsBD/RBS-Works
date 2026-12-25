@@ -56,6 +56,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<'photo' | 'project'>('photo');
   const [editingProject, setEditingProject] = useState<BuildProject | null>(null);
+  const [editingPhoto, setEditingPhoto] = useState<PhotoFrame | null>(null);
 
   const isOwner = authReady && isOwnerUser(currentUser);
 
@@ -152,7 +153,15 @@ export default function App() {
     };
   }, []);
 
-  const allPhotos = useMemo(() => [...cloudPhotos, ...INITIAL_PHOTOS], [cloudPhotos]);
+  const allPhotos = useMemo(() => {
+    const cloudMap = new Map(cloudPhotos.map((photo) => [photo.id, photo]));
+    const initialIds = new Set(INITIAL_PHOTOS.map((photo) => photo.id));
+    const extraCloud = cloudPhotos
+      .filter((photo) => !initialIds.has(photo.id))
+      .sort((a, b) => b.id.localeCompare(a.id));
+    const mergedInitial = INITIAL_PHOTOS.map((photo) => cloudMap.get(photo.id) ?? photo);
+    return [...extraCloud, ...mergedInitial];
+  }, [cloudPhotos]);
   const availableCategories = useMemo(() => {
     const base = PHOTO_CATEGORIES.filter((c) => c !== 'All') as string[];
     const seen = new Set(base.map((c) => c.toLowerCase()));
@@ -233,6 +242,7 @@ export default function App() {
   const handleOwnerSignOut = async () => {
     setAuthMessage('');
     setEditingProject(null);
+    setEditingPhoto(null);
     setCategoryEditorOpen(false);
     setModalOpen(false);
     await signOutOwner();
@@ -295,14 +305,25 @@ export default function App() {
   const handleOpenAddModal = (tab: 'photo' | 'project') => {
     if (!isOwner) return;
     setEditingProject(null);
+    setEditingPhoto(null);
     setModalInitialTab(tab);
     setModalOpen(true);
   };
 
   const handleOpenEditProject = (project: BuildProject) => {
     if (!isOwner) return;
+    setEditingPhoto(null);
     setEditingProject(project);
     setModalInitialTab('project');
+    setModalOpen(true);
+  };
+
+  const handleOpenEditPhoto = (photo: PhotoFrame) => {
+    if (!isOwner) return;
+    setLightboxIndex(null);
+    setEditingProject(null);
+    setEditingPhoto(photo);
+    setModalInitialTab('photo');
     setModalOpen(true);
   };
 
@@ -322,6 +343,7 @@ export default function App() {
       imageUrl: photo.imageUrl,
       alt: photo.alt,
       caption: photo.caption,
+      ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
       exif: photo.exif,
       isPublic: true,
       authorId: currentUser.uid,
@@ -336,6 +358,74 @@ export default function App() {
       setActiveCategory('All');
       const galleryEl = document.getElementById('gallery');
       galleryEl?.scrollIntoView({ behavior: 'smooth' });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `photos/${photo.id}`);
+    }
+  };
+
+  const handleUpdatePhoto = async (
+    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const existingCloud = cloudPhotos.find((item) => item.id === photo.id);
+    if (existingCloud) {
+      const updates: Record<string, unknown> = {
+        title: photo.title,
+        category: photo.category,
+        location: photo.location,
+        region: photo.region,
+        date: photo.date,
+        imageUrl: photo.imageUrl,
+        alt: photo.alt,
+        caption: photo.caption,
+        exif: photo.exif,
+        coordinates: photo.coordinates ?? '',
+      };
+      try {
+        await updateDoc(doc(db, 'photos', photo.id), updates);
+        setCloudPhotos((prev) =>
+          prev.map((item) =>
+            item.id === photo.id
+              ? {
+                  ...item,
+                  ...photo,
+                  coordinates: photo.coordinates ?? '',
+                  isCustom: true,
+                }
+              : item
+          )
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `photos/${photo.id}`);
+      }
+      return;
+    }
+
+    // Persist edited built-in photo as a Firestore override using the same ID
+    const payload = {
+      id: photo.id,
+      title: photo.title,
+      category: photo.category,
+      location: photo.location,
+      region: photo.region,
+      date: photo.date,
+      imageUrl: photo.imageUrl,
+      alt: photo.alt,
+      caption: photo.caption,
+      ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
+      exif: photo.exif,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'photos', photo.id), payload);
+      setCloudPhotos((prev) => [
+        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        ...prev,
+      ]);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `photos/${photo.id}`);
     }
@@ -1135,7 +1225,9 @@ export default function App() {
             prev === null ? null : (prev + 1) % filteredPhotos.length
           )
         }
+        onEdit={isOwner ? handleOpenEditPhoto : undefined}
         onDeleteCustom={isOwner ? (id) => void handleDeleteCustomPhoto(id) : undefined}
+        isBuiltInPhoto={(id) => INITIAL_PHOTOS.some((item) => item.id === id)}
       />
 
       {isOwner && (
@@ -1143,13 +1235,16 @@ export default function App() {
           isOpen={modalOpen}
           initialTab={modalInitialTab}
           editingProject={editingProject}
+          editingPhoto={editingPhoto}
           categories={availableCategories}
           onAddCategory={handleAddCategory}
           onClose={() => {
             setModalOpen(false);
             setEditingProject(null);
+            setEditingPhoto(null);
           }}
           onAddPhoto={handleAddPhoto}
+          onUpdatePhoto={handleUpdatePhoto}
           onAddProject={handleAddProject}
           onUpdateProject={handleUpdateProject}
           nextProjectIndex={allProjects.length + 1}

@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import {
   GoogleAuthProvider,
   getAuth,
@@ -18,7 +18,7 @@ const recaptchaSiteKey = firebaseConfig.recaptchaSiteKey?.trim();
 export const appCheck =
   typeof window !== 'undefined' && recaptchaSiteKey
     ? initializeAppCheck(app, {
-        provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+        provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
         isTokenAutoRefreshEnabled: true,
       })
     : null;

@@ -1778,33 +1778,49 @@ export default function App() {
           id="gallery"
           className="max-w-[1360px] mx-auto px-5 sm:px-8 pt-8 sm:pt-10 pb-20 lg:pb-24 scroll-mt-16"
         >
-          {/* Compact Category Strip (Option 3 style: immediate photography above the fold) */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#A2E0E8]/14">
+          {/* Parent Heading Level: Collections (2x size) above Categories sub-tabs */}
+          <div className="space-y-3 border-b border-[#A2E0E8]/14">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h1 className="m-0">
+                <button
+                  type="button"
+                  aria-current={effectiveView === 'collections' ? 'page' : undefined}
+                  onClick={() => setActiveView('collections')}
+                  className={`relative inline-flex items-baseline gap-2.5 pb-1.5 font-display text-[28px] leading-tight font-bold tracking-tight transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    effectiveView === 'collections'
+                      ? 'text-[#EEF7F8]'
+                      : 'text-[#B4D3D8] hover:text-[#EEF7F8]'
+                  }`}
+                >
+                  Collections
+                  <span className="font-mono text-sm font-medium tabular-nums text-[#83AEB5]">
+                    {displayedCollections.length}
+                  </span>
+                  {effectiveView === 'collections' && (
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                  )}
+                </button>
+              </h1>
+
+              {isOwner && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenManageCategories(null)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    Manage Categories
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div
               role="tablist"
-              aria-label="Portfolio collections"
-              className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px"
+              aria-label="Portfolio categories"
+              className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px pl-0.5"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveView === 'collections'}
-                onClick={() => setActiveView('collections')}
-                className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  effectiveView === 'collections'
-                    ? 'text-[#EEF7F8]'
-                    : 'text-[#83AEB5] hover:text-[#D9EEF0]'
-                }`}
-              >
-                Collections
-                <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]">
-                  {displayedCollections.length}
-                </span>
-                {effectiveView === 'collections' && (
-                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
-                )}
-              </button>
-
               <button
                 type="button"
                 role="tab"
@@ -1859,43 +1875,22 @@ export default function App() {
                 );
               })}
             </div>
-
-            {isOwner && (
-              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto pb-1 sm:pb-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenManageCategories(null)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  Manage Categories
-                </button>
-              </div>
-            )}
           </div>
 
           {/* VIEW 1: Collections Cover Grid (Option 1) */}
           {effectiveView === 'collections' ? (
-            <div className="pt-8 sm:pt-10">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-                <div>
-                  <h1
-                    className="font-display font-bold tracking-tight text-[#EEF7F8] leading-[1.08]"
-                    style={{ fontSize: 'clamp(2rem, 3.6vw, 3.1rem)', textWrap: 'balance' }}
-                  >
-                    Collections
-                  </h1>
-                  <p className="text-sm text-[#B4D3D8] mt-2">
-                    Honda CB1000R photography archive
-                    <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
-                    <span className="font-mono tabular-nums text-[#CCE4E8]">
-                      {String(visibleAllPhotos.length).padStart(2, '0')} frames
-                    </span>
-                    <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
-                    {displayedBuildProjects.length}{' '}
-                    {displayedBuildProjects.length === 1 ? 'build project' : 'build projects'}
-                  </p>
-                </div>
+            <div className="pt-6 sm:pt-8">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                <p className="text-sm text-[#B4D3D8]">
+                  Honda CB1000R photography archive
+                  <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
+                  <span className="font-mono tabular-nums text-[#CCE4E8]">
+                    {String(visibleAllPhotos.length).padStart(2, '0')} frames
+                  </span>
+                  <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
+                  {displayedBuildProjects.length}{' '}
+                  {displayedBuildProjects.length === 1 ? 'build project' : 'build projects'}
+                </p>
 
                 <button
                   type="button"
@@ -2166,35 +2161,49 @@ export default function App() {
           className="border-t border-[#A2E0E8]/14 bg-[#0E3038]/68 backdrop-blur-[1px] scroll-mt-16"
         >
           <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-16 sm:py-20 lg:py-24">
-            {/* Compact Build Projects Strip */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#A2E0E8]/14">
+            {/* Parent Heading Level: Build Projects (2x size) above Projects sub-tabs */}
+            <div className="space-y-3 border-b border-[#A2E0E8]/14">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <h2 className="m-0">
+                  <button
+                    type="button"
+                    aria-current={effectiveBuildView === 'grid' ? 'page' : undefined}
+                    onClick={() => setActiveBuildView('grid')}
+                    className={`relative inline-flex items-baseline gap-2.5 pb-1.5 font-display text-[28px] leading-tight font-bold tracking-tight transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      effectiveBuildView === 'grid'
+                        ? 'text-[#EEF7F8]'
+                        : 'text-[#B4D3D8] hover:text-[#EEF7F8]'
+                    }`}
+                  >
+                    Build Projects
+                    <span className="font-mono text-sm font-medium tabular-nums text-[#83AEB5]">
+                      {displayedBuildProjects.length}
+                    </span>
+                    {effectiveBuildView === 'grid' && (
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                    )}
+                  </button>
+                </h2>
+
+                {isOwner && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenManageBuildProjects(null)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                      Manage Projects
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div
                 role="tablist"
                 aria-label="Build projects"
-                className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px"
+                className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px pl-0.5"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveBuildView === 'grid'}
-                  onClick={() => setActiveBuildView('grid')}
-                  className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    effectiveBuildView === 'grid'
-                      ? 'text-[#EEF7F8]'
-                      : 'text-[#83AEB5] hover:text-[#D9EEF0]'
-                  }`}
-                >
-                  Build Projects
-                  <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]">
-                    {displayedBuildProjects.length}
-                  </span>
-                  {effectiveBuildView === 'grid' && (
-                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
-                  )}
-                </button>
-
-                <span aria-hidden="true" className="w-px h-3.5 bg-[#A2E0E8]/20 mb-3 shrink-0" />
-
                 {displayedBuildProjects.map((proj) => {
                   const isActive = effectiveBuildView === proj.id;
                   const entryCount = getBuildEntryCount(proj.id);
@@ -2231,33 +2240,15 @@ export default function App() {
                   );
                 })}
               </div>
-
-              {isOwner && (
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto pb-1 sm:pb-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenManageBuildProjects(null)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                    Manage Projects
-                  </button>
-                </div>
-              )}
             </div>
 
             {effectiveBuildView === 'grid' ? (
               /* VIEW 1: Build Projects Cover Grid */
-              <div className="pt-8 sm:pt-10">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-                  <div>
-                    <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
-                      Build Projects
-                    </h2>
-                    <p className="text-sm text-[#B4D3D8] mt-2">
-                      Select a project to open its full logbook, parts list, and progress photos.
-                    </p>
-                  </div>
+              <div className="pt-6 sm:pt-8">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <p className="text-sm text-[#B4D3D8]">
+                    Select a project to open its full logbook, parts list, and progress photos.
+                  </p>
                   {isOwner && (
                     <button
                       type="button"

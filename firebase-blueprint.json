@@ -72,7 +72,7 @@
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Always true for published public gallery frames."
+          "description": "True when publicly visible; false when hidden inside a private collection (owner-only read)."
         },
         "authorId": {
           "type": "string",
@@ -113,6 +113,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Document identifier."
+        },
+        "buildProjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional parent BuildCollection ID; defaults to default_cb1000r when omitted."
         },
         "index": {
           "type": "string",
@@ -173,7 +180,7 @@
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Always true for published public build projects."
+          "description": "True when publicly visible; false when hidden inside a private build project (owner-only read)."
         },
         "authorId": {
           "type": "string",
@@ -249,7 +256,7 @@
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Always true for published public category documents."
+          "description": "True when publicly visible; false for owner-only hidden custom collections."
         },
         "authorId": {
           "type": "string",
@@ -264,6 +271,134 @@
         }
       },
       "required": ["id", "name", "isPublic", "authorId", "createdAt"]
+    },
+    "BuildCollection": {
+      "title": "BuildCollection",
+      "description": "A top-level build project container (similar to a photo Collection) with its own logbook.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Build project title."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional short description shown on the project cover card and logbook header."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active Build", "Completed", "Planning", "Archived"],
+          "description": "Current overall build project state."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 650000,
+          "pattern": "^(|https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+|/(src/)?assets/[a-zA-Z0-9_\\-./]+)$",
+          "description": "Optional cover photograph URL, compressed base64 data URI, or bundled asset path."
+        },
+        "order": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Display sequence order for project cover cards."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "When true, hides this project from non-owner visitors."
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "When true, marks a built-in starter project as removed until restored."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "True when publicly visible; false for owner-only hidden custom build projects."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation."
+        }
+      },
+      "required": ["id", "name", "status", "isPublic", "authorId", "createdAt"]
+    },
+    "LogEntryPhoto": {
+      "title": "LogEntryPhoto",
+      "description": "A photograph attached to a build project logbook entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "logEntryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the parent logbook entry inside /projects."
+        },
+        "buildProjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the parent BuildCollection inside /buildProjects."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 650000,
+          "pattern": "^(https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+|/(src/)?assets/[a-zA-Z0-9_\\-./]+)$",
+          "description": "HTTPS image URL, compressed base64 image data URI, or bundled relative asset path."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional short caption for this log photo."
+        },
+        "order": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Display order within the log entry."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "True when publicly visible; false when hidden inside a private build project (owner-only read)."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation."
+        }
+      },
+      "required": ["id", "logEntryId", "buildProjectId", "imageUrl", "isPublic", "authorId", "createdAt"]
     }
   },
   "firestore": {
@@ -273,11 +408,19 @@
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/BuildProject" },
-      "description": "Published CB1000R build projects viewable by all visitors; writable strictly by the verified owner account."
+      "description": "Published build logbook entries viewable by all visitors; writable strictly by the verified owner account."
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/FrameCategory" },
       "description": "Custom gallery frame categories viewable by all visitors; writable strictly by the verified owner account."
+    },
+    "/buildProjects/{buildProjectId}": {
+      "schema": { "$ref": "#/entities/BuildCollection" },
+      "description": "Top-level build project containers viewable by all visitors; writable strictly by the verified owner account."
+    },
+    "/logPhotos/{logPhotoId}": {
+      "schema": { "$ref": "#/entities/LogEntryPhoto" },
+      "description": "Photographs attached to logbook entries viewable by all visitors; writable strictly by the verified owner account."
     }
   }
 }

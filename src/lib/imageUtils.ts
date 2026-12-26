@@ -43,7 +43,7 @@ export async function compressImageToDataUrl(file: File): Promise<string> {
 export function isValidImageUrlInput(url: string): boolean {
   if (/^https:\/\/[^\s]+$/.test(url)) return true;
   if (
-    /^data:image\/(jpeg|jpg|png|webp);base64,/.test(url) &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url) &&
     url.length <= MAX_IMAGE_DATA_LENGTH
   ) {
     return true;

@@ -53,8 +53,40 @@ export interface PhotoFrame {
 
 export type ProjectStatus = 'Completed' | 'Installed' | 'In Progress';
 
+export type BuildCollectionStatus = 'Active Build' | 'Completed' | 'Planning' | 'Archived';
+
+export interface BuildCollection {
+  id: string;
+  name: string;
+  description?: string;
+  status: BuildCollectionStatus;
+  coverImageUrl?: string;
+  order?: number;
+  hidden?: boolean;
+  removed?: boolean;
+  isBuiltIn?: boolean;
+  isCustom?: boolean;
+  isPublic?: boolean;
+  authorId?: string;
+  createdAt?: unknown;
+}
+
+export interface LogEntryPhoto {
+  id: string;
+  logEntryId: string;
+  buildProjectId: string;
+  imageUrl: string;
+  caption?: string;
+  order?: number;
+  isCustom?: boolean;
+  isPublic?: boolean;
+  authorId?: string;
+  createdAt?: unknown;
+}
+
 export interface BuildProject {
   id: string;
+  buildProjectId?: string;
   index: string;
   title: string;
   category: string;

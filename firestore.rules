@@ -39,9 +39,24 @@ service cloud.firestore {
         && url.size() <= 650000
         && (
           url.matches('^https://[^\\s]+$')
-          || url.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+          || url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
           || (!url.matches('.*\\.\\..*') && url.matches('^/(src/)?assets/[a-zA-Z0-9_\\-./]+$'))
         );
+    }
+
+    function isValidPartItem(parts, idx) {
+      return idx >= parts.size()
+        || (parts[idx] is string && parts[idx].size() >= 1 && parts[idx].size() <= 200);
+    }
+
+    function isValidPartsList(parts) {
+      return parts is list
+        && parts.size() >= 1
+        && parts.size() <= 20
+        && isValidPartItem(parts, 0) && isValidPartItem(parts, 1) && isValidPartItem(parts, 2) && isValidPartItem(parts, 3) && isValidPartItem(parts, 4)
+        && isValidPartItem(parts, 5) && isValidPartItem(parts, 6) && isValidPartItem(parts, 7) && isValidPartItem(parts, 8) && isValidPartItem(parts, 9)
+        && isValidPartItem(parts, 10) && isValidPartItem(parts, 11) && isValidPartItem(parts, 12) && isValidPartItem(parts, 13) && isValidPartItem(parts, 14)
+        && isValidPartItem(parts, 15) && isValidPartItem(parts, 16) && isValidPartItem(parts, 17) && isValidPartItem(parts, 18) && isValidPartItem(parts, 19);
     }
 
     function isValidExif(exif) {
@@ -99,7 +114,7 @@ service cloud.firestore {
         && data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 1200
         && (!('coordinates' in data) || (data.coordinates is string && data.coordinates.size() <= 80))
         && isValidExif(data.exif)
-        && data.isPublic is bool && data.isPublic == true
+        && data.isPublic is bool
         && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
         && data.createdAt is timestamp;
     }
@@ -124,6 +139,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id',
+          'buildProjectId',
           'index',
           'title',
           'category',
@@ -139,6 +155,7 @@ service cloud.firestore {
           'createdAt'
         ])
         && data.id is string && data.id == docId && isValidId(data.id)
+        && (!('buildProjectId' in data) || isValidId(data.buildProjectId))
         && data.index is string && data.index.size() >= 1 && data.index.size() <= 8
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
@@ -148,8 +165,8 @@ service cloud.firestore {
         && data.weightDelta is string && data.weightDelta.size() >= 1 && data.weightDelta.size() <= 30
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
         && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 2000
-        && data.parts is list && data.parts.size() >= 1 && data.parts.size() <= 20 && data.parts[0] is string
-        && data.isPublic is bool && data.isPublic == true
+        && isValidPartsList(data.parts)
+        && data.isPublic is bool
         && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
         && data.createdAt is timestamp;
     }
@@ -176,15 +193,69 @@ service cloud.firestore {
         && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
         && (!('hidden' in data) || data.hidden is bool)
         && (!('removed' in data) || data.removed is bool)
-        && data.isPublic is bool && data.isPublic == true
+        && data.isPublic is bool
+        && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBuildCollection(data, docId) {
+      return data is map
+        && data.keys().hasAll(['id', 'name', 'status', 'isPublic', 'authorId', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'description',
+          'status',
+          'coverImageUrl',
+          'order',
+          'hidden',
+          'removed',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 48
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.status is string && data.status in ['Active Build', 'Completed', 'Planning', 'Archived']
+        && (!('coverImageUrl' in data) || (data.coverImageUrl is string && (data.coverImageUrl == '' || isValidImageUrl(data.coverImageUrl))))
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
+        && (!('hidden' in data) || data.hidden is bool)
+        && (!('removed' in data) || data.removed is bool)
+        && data.isPublic is bool
+        && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLogPhoto(data, docId) {
+      return data is map
+        && data.keys().hasAll(['id', 'logEntryId', 'buildProjectId', 'imageUrl', 'isPublic', 'authorId', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'logEntryId',
+          'buildProjectId',
+          'imageUrl',
+          'caption',
+          'order',
+          'isPublic',
+          'authorId',
+          'createdAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && isValidId(data.logEntryId)
+        && isValidId(data.buildProjectId)
+        && isValidImageUrl(data.imageUrl)
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 240))
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
+        && data.isPublic is bool
         && data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() <= 128
         && data.createdAt is timestamp;
     }
 
     match /photos/{photoId} {
-      // Public read-only published gallery (zero PII)
-      allow get: if isValidId(photoId) && existing().isPublic == true;
-      allow list: if resource.data.isPublic == true;
+      // Public reads only when isPublic == true; owner may also read hidden/private docs
+      allow get: if isValidId(photoId) && (existing().isPublic == true || isVerifiedOwner());
+      allow list: if resource.data.isPublic == true || isVerifiedOwner();
 
       // Owner-only mutations
       allow create: if isVerifiedOwner()
@@ -207,7 +278,8 @@ service cloud.firestore {
           'alt',
           'caption',
           'coordinates',
-          'exif'
+          'exif',
+          'isPublic'
         ]);
 
       allow delete: if isVerifiedOwner()
@@ -215,9 +287,9 @@ service cloud.firestore {
     }
 
     match /projects/{projectId} {
-      // Public read-only published build log (zero PII)
-      allow get: if isValidId(projectId) && existing().isPublic == true;
-      allow list: if resource.data.isPublic == true;
+      // Public reads only when isPublic == true; owner may also read hidden/private docs
+      allow get: if isValidId(projectId) && (existing().isPublic == true || isVerifiedOwner());
+      allow list: if resource.data.isPublic == true || isVerifiedOwner();
 
       // Owner-only mutations
       allow create: if isVerifiedOwner()
@@ -231,6 +303,7 @@ service cloud.firestore {
         && incoming().authorId == existing().authorId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'buildProjectId',
           'index',
           'title',
           'category',
@@ -240,7 +313,8 @@ service cloud.firestore {
           'weightDelta',
           'summary',
           'notes',
-          'parts'
+          'parts',
+          'isPublic'
         ]);
 
       allow delete: if isVerifiedOwner()
@@ -248,9 +322,9 @@ service cloud.firestore {
     }
 
     match /categories/{categoryId} {
-      // Public read-only gallery filter categories (zero PII)
-      allow get: if isValidId(categoryId) && existing().isPublic == true;
-      allow list: if resource.data.isPublic == true;
+      // Public reads only when isPublic == true; owner may also read hidden/private docs
+      allow get: if isValidId(categoryId) && (existing().isPublic == true || isVerifiedOwner());
+      allow list: if resource.data.isPublic == true || isVerifiedOwner();
 
       // Owner-only creation, updates, and removal
       allow create: if isVerifiedOwner()
@@ -269,11 +343,71 @@ service cloud.firestore {
           'coverImageUrl',
           'order',
           'hidden',
-          'removed'
+          'removed',
+          'isPublic'
         ]);
 
       allow delete: if isVerifiedOwner()
         && isValidId(categoryId);
+    }
+
+    match /buildProjects/{buildProjectId} {
+      // Public reads only when isPublic == true; owner may also read hidden/private docs
+      allow get: if isValidId(buildProjectId) && (existing().isPublic == true || isVerifiedOwner());
+      allow list: if resource.data.isPublic == true || isVerifiedOwner();
+
+      // Owner-only mutations
+      allow create: if isVerifiedOwner()
+        && isValidId(buildProjectId)
+        && isValidBuildCollection(incoming(), buildProjectId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidId(buildProjectId)
+        && isValidBuildCollection(incoming(), buildProjectId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'status',
+          'coverImageUrl',
+          'order',
+          'hidden',
+          'removed',
+          'isPublic'
+        ]);
+
+      allow delete: if isVerifiedOwner()
+        && isValidId(buildProjectId);
+    }
+
+    match /logPhotos/{logPhotoId} {
+      // Public reads only when isPublic == true; owner may also read hidden/private docs
+      allow get: if isValidId(logPhotoId) && (existing().isPublic == true || isVerifiedOwner());
+      allow list: if resource.data.isPublic == true || isVerifiedOwner();
+
+      // Owner-only mutations
+      allow create: if isVerifiedOwner()
+        && isValidId(logPhotoId)
+        && isValidLogPhoto(incoming(), logPhotoId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidId(logPhotoId)
+        && isValidLogPhoto(incoming(), logPhotoId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'caption',
+          'order',
+          'buildProjectId',
+          'logEntryId',
+          'isPublic'
+        ]);
+
+      allow delete: if isVerifiedOwner()
+        && isValidId(logPhotoId);
     }
   }
 }

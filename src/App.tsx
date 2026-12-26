@@ -4,13 +4,19 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   ArrowLeft,
@@ -23,12 +29,22 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  DEFAULT_BUILD_PROJECT_ID,
   ENGINE_DETAIL_IMAGE_URL,
+  INITIAL_BUILD_PROJECTS,
   INITIAL_CATEGORIES,
+  INITIAL_LOG_PHOTOS,
   INITIAL_PHOTOS,
   INITIAL_PROJECTS,
 } from './data/archive';
-import type { BuildProject, FrameCategory, PhotoFrame } from './types';
+import type {
+  BuildCollection,
+  BuildCollectionStatus,
+  BuildProject,
+  FrameCategory,
+  LogEntryPhoto,
+  PhotoFrame,
+} from './types';
 import {
   OperationType,
   auth,
@@ -40,11 +56,14 @@ import {
 } from './lib/firebase';
 import { SafeImage } from './components/SafeImage';
 import { LightboxModal } from './components/LightboxModal';
-import { AddEntryModal } from './components/AddEntryModal';
+import { AddEntryModal, type LogPhotoDraft } from './components/AddEntryModal';
 import { ManageCategoriesDrawer } from './components/ManageCategoriesDrawer';
+import { ManageBuildProjectsDrawer } from './components/ManageBuildProjectsDrawer';
 import { GalaxyBackground } from './components/GalaxyBackground';
 
 type GalleryView = 'collections' | 'all' | string;
+
+const PAGE_SIZE = 100;
 
 function getCollectionCardSpan(index: number, total: number): string {
   if (total === 1) return 'md:col-span-12';
@@ -75,13 +94,37 @@ export default function App() {
   const [cloudPhotos, setCloudPhotos] = useState<PhotoFrame[]>([]);
   const [cloudProjects, setCloudProjects] = useState<BuildProject[]>([]);
   const [cloudCategories, setCloudCategories] = useState<FrameCategory[]>([]);
+  const [cloudBuildProjects, setCloudBuildProjects] = useState<BuildCollection[]>([]);
+  const [cloudLogPhotos, setCloudLogPhotos] = useState<LogEntryPhoto[]>([]);
+
+  // Deterministic pagination cursors (handles collections larger than 100 docs)
+  const [photosCursor, setPhotosCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMorePhotos, setHasMorePhotos] = useState(false);
+  const [loadingMorePhotos, setLoadingMorePhotos] = useState(false);
+
+  const [projectsCursor, setProjectsCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreProjects, setHasMoreProjects] = useState(false);
+  const [loadingMoreProjects, setLoadingMoreProjects] = useState(false);
+
+  const [logPhotosCursor, setLogPhotosCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreLogPhotos, setHasMoreLogPhotos] = useState(false);
+  const [loadingMoreLogPhotos, setLoadingMoreLogPhotos] = useState(false);
 
   // Portfolio view: 'collections' (Option 1 cover grid), 'all' (Option 3 contact sheet), or a category name
   const [activeView, setActiveView] = useState<GalleryView>('collections');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerEditCategoryId, setDrawerEditCategoryId] = useState<string | null>(null);
 
+  // Build Projects view: 'grid' (cover cards) or a specific BuildCollection ID (logbook view)
+  const [activeBuildView, setActiveBuildView] = useState<string>('grid');
+  const [projectsDrawerOpen, setProjectsDrawerOpen] = useState(false);
+  const [projectsDrawerEditId, setProjectsDrawerEditId] = useState<string | null>(null);
+
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [logLightbox, setLogLightbox] = useState<{
+    photos: PhotoFrame[];
+    index: number;
+  } | null>(null);
   const [expandedProjectId, setExpandedProjectId] = useState<string>(INITIAL_PROJECTS[0].id);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<'photo' | 'project'>('photo');
@@ -99,16 +142,21 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Load published shared gallery photos, projects, and categories once from Firestore
+  // Load gallery archive once auth is ready (owner also loads hidden/private drafts; visitors strictly public)
   useEffect(() => {
+    if (!authReady) return;
     let active = true;
+    const visibilityConstraints: QueryConstraint[] = isOwner
+      ? []
+      : [where('isPublic', '==', true)];
 
     async function loadSharedArchive() {
       try {
         const photosQuery = query(
           collection(db, 'photos'),
-          where('isPublic', '==', true),
-          limit(100)
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
         );
         const photosSnap = await getDocs(photosQuery);
         if (active) {
@@ -119,6 +167,8 @@ export default function App() {
             })
             .sort((a, b) => b.id.localeCompare(a.id));
           setCloudPhotos(loadedPhotos);
+          setPhotosCursor(photosSnap.docs[photosSnap.docs.length - 1] ?? null);
+          setHasMorePhotos(photosSnap.docs.length === PAGE_SIZE);
         }
       } catch (error) {
         try {
@@ -131,8 +181,9 @@ export default function App() {
       try {
         const projectsQuery = query(
           collection(db, 'projects'),
-          where('isPublic', '==', true),
-          limit(100)
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
         );
         const projectsSnap = await getDocs(projectsQuery);
         if (active) {
@@ -143,6 +194,8 @@ export default function App() {
             })
             .sort((a, b) => a.index.localeCompare(b.index));
           setCloudProjects(loadedProjects);
+          setProjectsCursor(projectsSnap.docs[projectsSnap.docs.length - 1] ?? null);
+          setHasMoreProjects(projectsSnap.docs.length === PAGE_SIZE);
         }
       } catch (error) {
         try {
@@ -155,8 +208,9 @@ export default function App() {
       try {
         const categoriesQuery = query(
           collection(db, 'categories'),
-          where('isPublic', '==', true),
-          limit(100)
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
         );
         const categoriesSnap = await getDocs(categoriesQuery);
         if (active) {
@@ -173,13 +227,186 @@ export default function App() {
           // Keep starter collections visible if offline or rules still propagating
         }
       }
+
+      try {
+        const buildProjectsQuery = query(
+          collection(db, 'buildProjects'),
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
+        );
+        const buildProjectsSnap = await getDocs(buildProjectsQuery);
+        if (active) {
+          const loadedBuildProjects: BuildCollection[] = buildProjectsSnap.docs.map((snapshot) => {
+            const data = snapshot.data() as BuildCollection;
+            return { ...data, id: snapshot.id, isCustom: true };
+          });
+          setCloudBuildProjects(loadedBuildProjects);
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'buildProjects');
+        } catch {
+          // Keep starter build project visible if offline or rules still propagating
+        }
+      }
+
+      try {
+        const logPhotosQuery = query(
+          collection(db, 'logPhotos'),
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          limit(PAGE_SIZE)
+        );
+        const logPhotosSnap = await getDocs(logPhotosQuery);
+        if (active) {
+          const loadedLogPhotos: LogEntryPhoto[] = logPhotosSnap.docs
+            .map((snapshot) => {
+              const data = snapshot.data() as LogEntryPhoto;
+              return { ...data, id: snapshot.id, isCustom: true };
+            })
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setCloudLogPhotos(loadedLogPhotos);
+          setLogPhotosCursor(logPhotosSnap.docs[logPhotosSnap.docs.length - 1] ?? null);
+          setHasMoreLogPhotos(logPhotosSnap.docs.length === PAGE_SIZE);
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'logPhotos');
+        } catch {
+          // Keep starter log photo visible if offline or rules still propagating
+        }
+      }
     }
 
     void loadSharedArchive();
     return () => {
       active = false;
     };
-  }, []);
+  }, [authReady, isOwner]);
+
+  const handleLoadMorePhotos = async () => {
+    if (!photosCursor || loadingMorePhotos) return;
+    setLoadingMorePhotos(true);
+    try {
+      const visibilityConstraints: QueryConstraint[] = isOwner
+        ? []
+        : [where('isPublic', '==', true)];
+      const nextSnap = await getDocs(
+        query(
+          collection(db, 'photos'),
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          startAfter(photosCursor),
+          limit(PAGE_SIZE)
+        )
+      );
+      const additions: PhotoFrame[] = nextSnap.docs.map((snapshot) => {
+        const data = snapshot.data() as PhotoFrame;
+        return { ...data, id: snapshot.id, isCustom: true };
+      });
+      if (additions.length > 0) {
+        setCloudPhotos((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...additions.filter((item) => !seen.has(item.id))].sort((a, b) =>
+            b.id.localeCompare(a.id)
+          );
+        });
+      }
+      setPhotosCursor(nextSnap.docs[nextSnap.docs.length - 1] ?? null);
+      setHasMorePhotos(nextSnap.docs.length === PAGE_SIZE);
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'photos');
+      } catch {
+        // Keep currently loaded frames visible
+      }
+    } finally {
+      setLoadingMorePhotos(false);
+    }
+  };
+
+  const handleLoadMoreProjects = async () => {
+    if (!projectsCursor || loadingMoreProjects) return;
+    setLoadingMoreProjects(true);
+    try {
+      const visibilityConstraints: QueryConstraint[] = isOwner
+        ? []
+        : [where('isPublic', '==', true)];
+      const nextSnap = await getDocs(
+        query(
+          collection(db, 'projects'),
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          startAfter(projectsCursor),
+          limit(PAGE_SIZE)
+        )
+      );
+      const additions: BuildProject[] = nextSnap.docs.map((snapshot) => {
+        const data = snapshot.data() as BuildProject;
+        return { ...data, id: snapshot.id, isCustom: true };
+      });
+      if (additions.length > 0) {
+        setCloudProjects((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...additions.filter((item) => !seen.has(item.id))].sort((a, b) =>
+            a.index.localeCompare(b.index)
+          );
+        });
+      }
+      setProjectsCursor(nextSnap.docs[nextSnap.docs.length - 1] ?? null);
+      setHasMoreProjects(nextSnap.docs.length === PAGE_SIZE);
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'projects');
+      } catch {
+        // Keep currently loaded entries visible
+      }
+    } finally {
+      setLoadingMoreProjects(false);
+    }
+  };
+
+  const handleLoadMoreLogPhotos = async () => {
+    if (!logPhotosCursor || loadingMoreLogPhotos) return;
+    setLoadingMoreLogPhotos(true);
+    try {
+      const visibilityConstraints: QueryConstraint[] = isOwner
+        ? []
+        : [where('isPublic', '==', true)];
+      const nextSnap = await getDocs(
+        query(
+          collection(db, 'logPhotos'),
+          ...visibilityConstraints,
+          orderBy(documentId()),
+          startAfter(logPhotosCursor),
+          limit(PAGE_SIZE)
+        )
+      );
+      const additions: LogEntryPhoto[] = nextSnap.docs.map((snapshot) => {
+        const data = snapshot.data() as LogEntryPhoto;
+        return { ...data, id: snapshot.id, isCustom: true };
+      });
+      if (additions.length > 0) {
+        setCloudLogPhotos((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...additions.filter((item) => !seen.has(item.id))].sort(
+            (a, b) => (a.order ?? 0) - (b.order ?? 0)
+          );
+        });
+      }
+      setLogPhotosCursor(nextSnap.docs[nextSnap.docs.length - 1] ?? null);
+      setHasMoreLogPhotos(nextSnap.docs.length === PAGE_SIZE);
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'logPhotos');
+      } catch {
+        // Keep currently loaded log photos visible
+      }
+    } finally {
+      setLoadingMoreLogPhotos(false);
+    }
+  };
 
   const allPhotos = useMemo(() => {
     const cloudMap = new Map(cloudPhotos.map((photo) => [photo.id, photo]));
@@ -300,17 +527,158 @@ export default function App() {
   const allProjects = useMemo(() => {
     const cloudMap = new Map(cloudProjects.map((project) => [project.id, project]));
     const initialIds = new Set(INITIAL_PROJECTS.map((project) => project.id));
-    const mergedInitial = INITIAL_PROJECTS.map((project) => cloudMap.get(project.id) ?? project);
+    const mergedInitial = INITIAL_PROJECTS.map((project) => {
+      const override = cloudMap.get(project.id);
+      return override
+        ? {
+            ...override,
+            buildProjectId: override.buildProjectId || project.buildProjectId || DEFAULT_BUILD_PROJECT_ID,
+          }
+        : project;
+    });
     const extraCloud = cloudProjects
       .filter((project) => !initialIds.has(project.id))
+      .map((project) => ({
+        ...project,
+        buildProjectId: project.buildProjectId || DEFAULT_BUILD_PROJECT_ID,
+      }))
       .sort((a, b) => a.index.localeCompare(b.index));
     return [...mergedInitial, ...extraCloud];
   }, [cloudProjects]);
+
+  const { activeBuildProjects, removedBuiltInBuildProjects } = useMemo(() => {
+    const cloudMap = new Map(cloudBuildProjects.map((proj) => [proj.id, proj]));
+    const initialIds = new Set(INITIAL_BUILD_PROJECTS.map((proj) => proj.id));
+
+    const mergedBuiltIns: BuildCollection[] = INITIAL_BUILD_PROJECTS.map((def) => {
+      const override = cloudMap.get(def.id);
+      if (override) {
+        return {
+          ...def,
+          ...override,
+          description: override.description ?? def.description,
+          coverImageUrl: override.coverImageUrl ?? def.coverImageUrl ?? '',
+          order: typeof override.order === 'number' ? override.order : def.order,
+          hidden: Boolean(override.hidden),
+          removed: Boolean(override.removed),
+          isBuiltIn: true,
+          isCustom: true,
+        };
+      }
+      return {
+        ...def,
+        hidden: false,
+        removed: false,
+        isBuiltIn: true,
+        isCustom: false,
+      };
+    });
+
+    const customOnes: BuildCollection[] = cloudBuildProjects
+      .filter((proj) => !initialIds.has(proj.id))
+      .map((proj, idx) => ({
+        ...proj,
+        description: proj.description ?? '',
+        coverImageUrl: proj.coverImageUrl ?? '',
+        order: typeof proj.order === 'number' ? proj.order : INITIAL_BUILD_PROJECTS.length + idx,
+        hidden: Boolean(proj.hidden),
+        removed: Boolean(proj.removed),
+        isBuiltIn: false,
+        isCustom: true,
+      }));
+
+    const combined = [...mergedBuiltIns, ...customOnes].sort((a, b) => {
+      const orderA = typeof a.order === 'number' ? a.order : 999;
+      const orderB = typeof b.order === 'number' ? b.order : 999;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.name.localeCompare(b.name);
+    });
+
+    return {
+      activeBuildProjects: combined.filter((proj) => !proj.removed),
+      removedBuiltInBuildProjects: combined.filter((proj) => proj.isBuiltIn && proj.removed),
+    };
+  }, [cloudBuildProjects]);
+
+  const displayedBuildProjects = useMemo(
+    () => (isOwner ? activeBuildProjects : activeBuildProjects.filter((proj) => !proj.hidden)),
+    [activeBuildProjects, isOwner]
+  );
+
+  const allLogPhotos = useMemo(() => {
+    const cloudIds = new Set(cloudLogPhotos.map((item) => item.id));
+    const seedRemaining = INITIAL_LOG_PHOTOS.filter((item) => !cloudIds.has(item.id));
+    return [...seedRemaining, ...cloudLogPhotos].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [cloudLogPhotos]);
+
+  const activeBuildProject = useMemo(() => {
+    if (activeBuildView === 'grid') return null;
+    return displayedBuildProjects.find((proj) => proj.id === activeBuildView) ?? null;
+  }, [activeBuildView, displayedBuildProjects]);
+
+  const effectiveBuildView = activeBuildView === 'grid' ? 'grid' : activeBuildProject ? activeBuildProject.id : 'grid';
+
+  const activeBuildEntries = useMemo(() => {
+    if (!activeBuildProject) return [];
+    return allProjects
+      .filter((entry) => (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID) === activeBuildProject.id)
+      .sort((a, b) => a.index.localeCompare(b.index));
+  }, [allProjects, activeBuildProject]);
 
   const activeLightboxPhoto =
     lightboxIndex !== null && contactSheetPhotos[lightboxIndex]
       ? contactSheetPhotos[lightboxIndex]
       : null;
+
+  const getLogPhotosForEntry = (entryId: string) =>
+    allLogPhotos.filter((item) => item.logEntryId === entryId);
+
+  const editingLogPhotos = useMemo(() => {
+    if (!editingProject) return [];
+    return allLogPhotos.filter((item) => item.logEntryId === editingProject.id);
+  }, [editingProject, allLogPhotos]);
+
+  const getBuildEntryCount = (buildProjectId: string) =>
+    allProjects.filter(
+      (entry) => (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID) === buildProjectId
+    ).length;
+
+  const getBuildPhotoCount = (buildProjectId: string) =>
+    allLogPhotos.filter((photo) => photo.buildProjectId === buildProjectId).length;
+
+  const getBuildCover = (proj: BuildCollection): string => {
+    if (proj.coverImageUrl) return proj.coverImageUrl;
+    const firstLogPhoto = allLogPhotos.find((photo) => photo.buildProjectId === proj.id);
+    if (firstLogPhoto) return firstLogPhoto.imageUrl;
+    return proj.id === DEFAULT_BUILD_PROJECT_ID ? ENGINE_DETAIL_IMAGE_URL : '';
+  };
+
+  const openLogPhotoLightbox = (entry: BuildProject, photos: LogEntryPhoto[], clickedIndex: number) => {
+    const parentProject = activeBuildProjects.find(
+      (proj) => proj.id === (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID)
+    );
+    const mapped: PhotoFrame[] = photos.map((item, idx) => ({
+      id: item.id,
+      title: entry.title,
+      category: parentProject?.name ?? 'Build Log',
+      location: entry.category,
+      region: entry.status,
+      date: entry.date,
+      imageUrl: item.imageUrl,
+      alt: item.caption || `${entry.title} — photo ${idx + 1}`,
+      caption: item.caption || entry.notes,
+      exif: {
+        camera: 'Build Log',
+        lens: `${entry.hours}`,
+        aperture: entry.weightDelta,
+        shutter: entry.index,
+        iso: 'LOG',
+      },
+      isCustom: false,
+    }));
+    setLightboxIndex(null);
+    setLogLightbox({ photos: mapped, index: clickedIndex });
+  };
 
   const getCollectionCount = (name: string) =>
     allPhotos.filter((photo) => photo.category.toLowerCase() === name.toLowerCase()).length;
@@ -331,6 +699,12 @@ export default function App() {
     if (!isOwner) return;
     setDrawerEditCategoryId(categoryId ?? null);
     setDrawerOpen(true);
+  };
+
+  const handleOpenManageBuildProjects = (projectId?: string | null) => {
+    if (!isOwner) return;
+    setProjectsDrawerEditId(projectId ?? null);
+    setProjectsDrawerOpen(true);
   };
 
   const handleOwnerSignIn = async () => {
@@ -377,6 +751,8 @@ export default function App() {
     setEditingPhoto(null);
     setDrawerOpen(false);
     setDrawerEditCategoryId(null);
+    setProjectsDrawerOpen(false);
+    setProjectsDrawerEditId(null);
     setModalOpen(false);
     await signOutOwner();
   };
@@ -452,6 +828,18 @@ export default function App() {
     }
   };
 
+  const isCategoryPublic = (categoryName: string): boolean => {
+    const match = activeCollections.find(
+      (cat) => cat.name.toLowerCase() === categoryName.toLowerCase()
+    );
+    return match ? !match.hidden && !match.removed : true;
+  };
+
+  const isBuildProjectPublic = (buildProjectId: string): boolean => {
+    const match = activeBuildProjects.find((proj) => proj.id === buildProjectId);
+    return match ? !match.hidden && !match.removed : true;
+  };
+
   const persistCategoryFields = async (
     category: FrameCategory,
     patch: {
@@ -480,6 +868,9 @@ export default function App() {
     const nextHidden = typeof patch.hidden === 'boolean' ? patch.hidden : Boolean(category.hidden);
     const nextRemoved =
       typeof patch.removed === 'boolean' ? patch.removed : Boolean(category.removed);
+    // Keep built-in override docs readable so visitors still see the hidden/removed flag
+    // instead of falling back to the hardcoded starter collection; custom hidden collections are truly private.
+    const nextIsPublic = category.isBuiltIn ? true : !nextHidden && !nextRemoved;
 
     if (existingCloud) {
       const updates = {
@@ -489,6 +880,7 @@ export default function App() {
         order: nextOrder,
         hidden: nextHidden,
         removed: nextRemoved,
+        isPublic: nextIsPublic,
       };
       try {
         await updateDoc(doc(db, 'categories', category.id), updates);
@@ -512,7 +904,7 @@ export default function App() {
       order: nextOrder,
       hidden: nextHidden,
       removed: nextRemoved,
-      isPublic: true,
+      isPublic: nextIsPublic,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
@@ -528,7 +920,7 @@ export default function App() {
           order: nextOrder,
           hidden: nextHidden,
           removed: nextRemoved,
-          isPublic: true,
+          isPublic: nextIsPublic,
           authorId: currentUser.uid,
           isCustom: true,
         },
@@ -539,11 +931,14 @@ export default function App() {
   };
 
   const handleUpdatePhoto = async (
-    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>
+    photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>,
+    explicitIsPublic?: boolean
   ) => {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+    const nextIsPublic =
+      typeof explicitIsPublic === 'boolean' ? explicitIsPublic : isCategoryPublic(photo.category);
     const existingCloud = cloudPhotos.find((item) => item.id === photo.id);
     if (existingCloud) {
       const updates: Record<string, unknown> = {
@@ -557,6 +952,7 @@ export default function App() {
         caption: photo.caption,
         exif: photo.exif,
         coordinates: photo.coordinates ?? '',
+        isPublic: nextIsPublic,
       };
       try {
         await updateDoc(doc(db, 'photos', photo.id), updates);
@@ -567,6 +963,7 @@ export default function App() {
                   ...item,
                   ...photo,
                   coordinates: photo.coordinates ?? '',
+                  isPublic: nextIsPublic,
                   isCustom: true,
                 }
               : item
@@ -591,14 +988,14 @@ export default function App() {
       caption: photo.caption,
       ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
       exif: photo.exif,
-      isPublic: true,
+      isPublic: nextIsPublic,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
     try {
       await setDoc(doc(db, 'photos', photo.id), payload);
       setCloudPhotos((prev) => [
-        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        { ...photo, isPublic: nextIsPublic, authorId: currentUser.uid, isCustom: true },
         ...prev,
       ]);
     } catch (error) {
@@ -625,7 +1022,7 @@ export default function App() {
         (photo) => photo.category.toLowerCase() === oldName.toLowerCase()
       );
       for (const photo of affectedPhotos) {
-        await handleUpdatePhoto({ ...photo, category: newName });
+        await handleUpdatePhoto({ ...photo, category: newName }, !category.hidden);
       }
       if (activeView.toLowerCase() === oldName.toLowerCase()) {
         setActiveView(newName);
@@ -634,7 +1031,27 @@ export default function App() {
   };
 
   const handleToggleCategoryVisibility = async (category: FrameCategory) => {
-    await persistCategoryFields(category, { hidden: !category.hidden });
+    const nextHidden = !category.hidden;
+    await persistCategoryFields(category, { hidden: nextHidden });
+
+    // Cascade privacy flag to all cloud photos inside this category
+    const matchingCloudPhotos = cloudPhotos.filter(
+      (photo) => photo.category.toLowerCase() === category.name.toLowerCase()
+    );
+    for (const photo of matchingCloudPhotos) {
+      if (photo.isPublic !== !nextHidden) {
+        try {
+          await updateDoc(doc(db, 'photos', photo.id), { isPublic: !nextHidden });
+          setCloudPhotos((prev) =>
+            prev.map((item) =>
+              item.id === photo.id ? { ...item, isPublic: !nextHidden } : item
+            )
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `photos/${photo.id}`);
+        }
+      }
+    }
   };
 
   const handleReorderCategories = async (orderedActive: FrameCategory[]) => {
@@ -659,6 +1076,17 @@ export default function App() {
     try {
       await deleteDoc(doc(db, 'categories', category.id));
       setCloudCategories((prev) => prev.filter((item) => item.id !== category.id));
+      // Restore visibility for orphaned cloud photos so they remain visible in All Frames
+      const matchingCloudPhotos = cloudPhotos.filter(
+        (photo) =>
+          photo.category.toLowerCase() === category.name.toLowerCase() && photo.isPublic === false
+      );
+      for (const photo of matchingCloudPhotos) {
+        await updateDoc(doc(db, 'photos', photo.id), { isPublic: true });
+        setCloudPhotos((prev) =>
+          prev.map((item) => (item.id === photo.id ? { ...item, isPublic: true } : item))
+        );
+      }
       if (activeView.toLowerCase() === category.name.toLowerCase()) {
         setActiveView('collections');
       }
@@ -679,16 +1107,16 @@ export default function App() {
       handleFirestoreError(error, OperationType.DELETE, `categories/${category.id}`);
     }
 
-    if (category.name !== def.name) {
-      const affectedPhotos = allPhotos.filter(
-        (photo) => photo.category.toLowerCase() === category.name.toLowerCase()
-      );
-      for (const photo of affectedPhotos) {
-        await handleUpdatePhoto({ ...photo, category: def.name });
+    const affectedPhotos = allPhotos.filter(
+      (photo) => photo.category.toLowerCase() === category.name.toLowerCase()
+    );
+    for (const photo of affectedPhotos) {
+      if (category.name !== def.name || photo.isPublic === false) {
+        await handleUpdatePhoto({ ...photo, category: def.name }, true);
       }
-      if (activeView.toLowerCase() === category.name.toLowerCase()) {
-        setActiveView(def.name);
-      }
+    }
+    if (category.name !== def.name && activeView.toLowerCase() === category.name.toLowerCase()) {
+      setActiveView(def.name);
     }
   };
 
@@ -727,6 +1155,7 @@ export default function App() {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+    const nextIsPublic = isCategoryPublic(photo.category);
     const payload = {
       id: photo.id,
       title: photo.title,
@@ -739,14 +1168,14 @@ export default function App() {
       caption: photo.caption,
       ...(photo.coordinates ? { coordinates: photo.coordinates } : {}),
       exif: photo.exif,
-      isPublic: true,
+      isPublic: nextIsPublic,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
     try {
       await setDoc(doc(db, 'photos', photo.id), payload);
       setCloudPhotos((prev) => [
-        { ...photo, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        { ...photo, isPublic: nextIsPublic, authorId: currentUser.uid, isCustom: true },
         ...prev,
       ]);
       if (effectiveView === 'collections') {
@@ -769,14 +1198,369 @@ export default function App() {
     }
   };
 
-  const handleAddProject = async (
-    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>
+  const persistBuildProjectFields = async (
+    project: BuildCollection,
+    patch: {
+      name?: string;
+      description?: string;
+      status?: BuildCollectionStatus;
+      coverImageUrl?: string;
+      order?: number;
+      hidden?: boolean;
+      removed?: boolean;
+    }
   ) => {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+    const existingCloud = cloudBuildProjects.find((item) => item.id === project.id);
+    const nextName = (patch.name ?? project.name).trim().slice(0, 48);
+    const nextDescription = (patch.description ?? project.description ?? '').trim().slice(0, 240);
+    const nextStatus = patch.status ?? project.status;
+    const nextCover = (patch.coverImageUrl ?? project.coverImageUrl ?? '').trim();
+    const nextOrder =
+      typeof patch.order === 'number'
+        ? Math.max(0, Math.min(1000, patch.order))
+        : typeof project.order === 'number'
+          ? project.order
+          : 0;
+    const nextHidden = typeof patch.hidden === 'boolean' ? patch.hidden : Boolean(project.hidden);
+    const nextRemoved =
+      typeof patch.removed === 'boolean' ? patch.removed : Boolean(project.removed);
+    // Keep built-in override docs readable so visitors still see the hidden/removed flag
+    // instead of falling back to the hardcoded starter build project; custom hidden projects are truly private.
+    const nextIsPublic = project.isBuiltIn ? true : !nextHidden && !nextRemoved;
+
+    if (existingCloud) {
+      const updates = {
+        name: nextName,
+        description: nextDescription,
+        status: nextStatus,
+        coverImageUrl: nextCover,
+        order: nextOrder,
+        hidden: nextHidden,
+        removed: nextRemoved,
+        isPublic: nextIsPublic,
+      };
+      try {
+        await updateDoc(doc(db, 'buildProjects', project.id), updates);
+        setCloudBuildProjects((prev) =>
+          prev.map((item) =>
+            item.id === project.id ? { ...item, ...updates, isCustom: true } : item
+          )
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `buildProjects/${project.id}`);
+      }
+      return;
+    }
+
     const payload = {
       id: project.id,
+      name: nextName,
+      description: nextDescription,
+      status: nextStatus,
+      coverImageUrl: nextCover,
+      order: nextOrder,
+      hidden: nextHidden,
+      removed: nextRemoved,
+      isPublic: nextIsPublic,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'buildProjects', project.id), payload);
+      setCloudBuildProjects((prev) => [
+        ...prev,
+        {
+          id: project.id,
+          name: nextName,
+          description: nextDescription,
+          status: nextStatus,
+          coverImageUrl: nextCover,
+          order: nextOrder,
+          hidden: nextHidden,
+          removed: nextRemoved,
+          isPublic: nextIsPublic,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
+      ]);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `buildProjects/${project.id}`);
+    }
+  };
+
+  const handleAddBuildProject = async (input: {
+    name: string;
+    description?: string;
+    status: BuildCollectionStatus;
+    coverImageUrl?: string;
+  }): Promise<string> => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const name = input.name.trim().slice(0, 48);
+    if (!name) throw new Error('Project name is required.');
+    const description = (input.description ?? '').trim().slice(0, 240);
+    const coverImageUrl = (input.coverImageUrl ?? '').trim();
+    const maxOrder = activeBuildProjects.reduce(
+      (max, item) => Math.max(max, typeof item.order === 'number' ? item.order : 0),
+      -1
+    );
+    const nextOrder = Math.min(1000, maxOrder + 1);
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+    const id = `build_${Date.now()}${slug ? `_${slug}` : ''}`;
+
+    const payload = {
+      id,
+      name,
+      description,
+      status: input.status,
+      coverImageUrl,
+      order: nextOrder,
+      hidden: false,
+      removed: false,
+      isPublic: true,
+      authorId: currentUser.uid,
+      createdAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, 'buildProjects', id), payload);
+      setCloudBuildProjects((prev) => [
+        ...prev,
+        {
+          id,
+          name,
+          description,
+          status: input.status,
+          coverImageUrl,
+          order: nextOrder,
+          hidden: false,
+          removed: false,
+          isPublic: true,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
+      ]);
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `buildProjects/${id}`);
+    }
+  };
+
+  const handleUpdateBuildProject = async (
+    project: BuildCollection,
+    updates: {
+      name: string;
+      description: string;
+      status: BuildCollectionStatus;
+      coverImageUrl: string;
+    }
+  ) => {
+    await persistBuildProjectFields(project, updates);
+  };
+
+  const handleToggleBuildProjectVisibility = async (project: BuildCollection) => {
+    const nextHidden = !project.hidden;
+    await persistBuildProjectFields(project, { hidden: nextHidden });
+
+    // Cascade privacy flag to all cloud log entries and log photos inside this build project
+    const matchingEntries = cloudProjects.filter(
+      (entry) => (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID) === project.id
+    );
+    for (const entry of matchingEntries) {
+      if (entry.isPublic !== !nextHidden) {
+        try {
+          await updateDoc(doc(db, 'projects', entry.id), { isPublic: !nextHidden });
+          setCloudProjects((prev) =>
+            prev.map((item) =>
+              item.id === entry.id ? { ...item, isPublic: !nextHidden } : item
+            )
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `projects/${entry.id}`);
+        }
+      }
+    }
+
+    const matchingLogPhotos = cloudLogPhotos.filter((photo) => photo.buildProjectId === project.id);
+    for (const photo of matchingLogPhotos) {
+      if (photo.isPublic !== !nextHidden) {
+        try {
+          await updateDoc(doc(db, 'logPhotos', photo.id), { isPublic: !nextHidden });
+          setCloudLogPhotos((prev) =>
+            prev.map((item) =>
+              item.id === photo.id ? { ...item, isPublic: !nextHidden } : item
+            )
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `logPhotos/${photo.id}`);
+        }
+      }
+    }
+  };
+
+  const handleReorderBuildProjects = async (orderedActive: BuildCollection[]) => {
+    for (let idx = 0; idx < orderedActive.length; idx += 1) {
+      const item = orderedActive[idx];
+      if (item.order !== idx) {
+        await persistBuildProjectFields(item, { order: idx });
+      }
+    }
+  };
+
+  const handleDeleteBuildProject = async (project: BuildCollection) => {
+    if (!isOwner) return;
+    if (project.isBuiltIn) {
+      await persistBuildProjectFields(project, { removed: true });
+      if (activeBuildView === project.id) setActiveBuildView('grid');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'buildProjects', project.id));
+      setCloudBuildProjects((prev) => prev.filter((item) => item.id !== project.id));
+      if (activeBuildView === project.id) setActiveBuildView('grid');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `buildProjects/${project.id}`);
+    }
+  };
+
+  const handleResetBuiltInBuildProject = async (project: BuildCollection) => {
+    if (!isOwner || !project.isBuiltIn) return;
+    try {
+      await deleteDoc(doc(db, 'buildProjects', project.id));
+      setCloudBuildProjects((prev) => prev.filter((item) => item.id !== project.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `buildProjects/${project.id}`);
+    }
+  };
+
+  const handleRestoreBuiltInBuildProject = async (project: BuildCollection) => {
+    await persistBuildProjectFields(project, { removed: false, hidden: false });
+  };
+
+  const syncLogPhotos = async (
+    logEntryId: string,
+    buildProjectId: string,
+    drafts: LogPhotoDraft[],
+    removedIds: string[],
+    isPublic: boolean
+  ) => {
+    if (!isOwner || !currentUser) return;
+
+    // Delete removed cloud log photos
+    for (const removedId of removedIds) {
+      const existsInCloud = cloudLogPhotos.some((item) => item.id === removedId);
+      if (!existsInCloud) continue;
+      try {
+        await deleteDoc(doc(db, 'logPhotos', removedId));
+        setCloudLogPhotos((prev) => prev.filter((item) => item.id !== removedId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `logPhotos/${removedId}`);
+      }
+    }
+
+    // Create new or update existing photos
+    for (let idx = 0; idx < drafts.length; idx += 1) {
+      const draft = drafts[idx];
+      const caption = draft.caption.trim().slice(0, 240);
+      if (draft.isExisting && draft.id) {
+        const existingCloud = cloudLogPhotos.find((item) => item.id === draft.id);
+        if (existingCloud) {
+          if (
+            (existingCloud.caption ?? '') !== caption ||
+            (existingCloud.order ?? 0) !== idx ||
+            existingCloud.buildProjectId !== buildProjectId ||
+            existingCloud.isPublic !== isPublic
+          ) {
+            try {
+              await updateDoc(doc(db, 'logPhotos', draft.id), {
+                caption,
+                order: idx,
+                buildProjectId,
+                logEntryId,
+                isPublic,
+              });
+              setCloudLogPhotos((prev) =>
+                prev.map((item) =>
+                  item.id === draft.id
+                    ? { ...item, caption, order: idx, buildProjectId, logEntryId, isPublic }
+                    : item
+                )
+              );
+            } catch (error) {
+              handleFirestoreError(error, OperationType.UPDATE, `logPhotos/${draft.id}`);
+            }
+          }
+          continue;
+        }
+        // Built-in seed photo edited (if caption/order changed, persist override using same ID)
+        const seedPhoto = INITIAL_LOG_PHOTOS.find((item) => item.id === draft.id);
+        if (
+          seedPhoto &&
+          (seedPhoto.caption ?? '') === caption &&
+          (seedPhoto.order ?? 0) === idx &&
+          isPublic
+        ) {
+          continue;
+        }
+      }
+
+      const photoId =
+        draft.isExisting && draft.id
+          ? draft.id
+          : `logphoto_${Date.now()}_${idx}`;
+      const payload = {
+        id: photoId,
+        logEntryId,
+        buildProjectId,
+        imageUrl: draft.imageUrl,
+        caption,
+        order: idx,
+        isPublic,
+        authorId: currentUser.uid,
+        createdAt: serverTimestamp(),
+      };
+      try {
+        await setDoc(doc(db, 'logPhotos', photoId), payload);
+        setCloudLogPhotos((prev) => [
+          ...prev.filter((item) => item.id !== photoId),
+          {
+            id: photoId,
+            logEntryId,
+            buildProjectId,
+            imageUrl: draft.imageUrl,
+            caption,
+            order: idx,
+            isPublic,
+            authorId: currentUser.uid,
+            isCustom: true,
+          },
+        ]);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `logPhotos/${photoId}`);
+      }
+    }
+  };
+
+  const handleAddProject = async (
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>,
+    logPhotos: LogPhotoDraft[]
+  ) => {
+    if (!isOwner || !currentUser) {
+      throw new Error('Unauthorized');
+    }
+    const buildProjectId = project.buildProjectId || DEFAULT_BUILD_PROJECT_ID;
+    const nextIsPublic = isBuildProjectPublic(buildProjectId);
+    const payload = {
+      id: project.id,
+      buildProjectId,
       index: project.index,
       title: project.title,
       category: project.category,
@@ -787,7 +1571,7 @@ export default function App() {
       summary: project.summary,
       notes: project.notes,
       parts: project.parts,
-      isPublic: true,
+      isPublic: nextIsPublic,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
@@ -795,8 +1579,16 @@ export default function App() {
       await setDoc(doc(db, 'projects', project.id), payload);
       setCloudProjects((prev) => [
         ...prev,
-        { ...project, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        {
+          ...project,
+          buildProjectId,
+          isPublic: nextIsPublic,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
       ]);
+      await syncLogPhotos(project.id, buildProjectId, logPhotos, [], nextIsPublic);
+      setActiveBuildView(buildProjectId);
       setExpandedProjectId(project.id);
       document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' });
     } catch (error) {
@@ -805,14 +1597,19 @@ export default function App() {
   };
 
   const handleUpdateProject = async (
-    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>,
+    logPhotos: LogPhotoDraft[],
+    removedPhotoIds: string[]
   ) => {
     if (!isOwner || !currentUser) {
       throw new Error('Unauthorized');
     }
+    const buildProjectId = project.buildProjectId || DEFAULT_BUILD_PROJECT_ID;
+    const nextIsPublic = isBuildProjectPublic(buildProjectId);
     const existingCloud = cloudProjects.find((item) => item.id === project.id);
     if (existingCloud) {
       const updates = {
+        buildProjectId,
         index: project.index,
         title: project.title,
         category: project.category,
@@ -823,6 +1620,7 @@ export default function App() {
         summary: project.summary,
         notes: project.notes,
         parts: project.parts,
+        isPublic: nextIsPublic,
       };
       try {
         await updateDoc(doc(db, 'projects', project.id), updates);
@@ -831,6 +1629,8 @@ export default function App() {
             item.id === project.id ? { ...item, ...updates, isCustom: true } : item
           )
         );
+        await syncLogPhotos(project.id, buildProjectId, logPhotos, removedPhotoIds, nextIsPublic);
+        setActiveBuildView(buildProjectId);
         setExpandedProjectId(project.id);
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `projects/${project.id}`);
@@ -840,6 +1640,7 @@ export default function App() {
 
     const payload = {
       id: project.id,
+      buildProjectId,
       index: project.index,
       title: project.title,
       category: project.category,
@@ -850,7 +1651,7 @@ export default function App() {
       summary: project.summary,
       notes: project.notes,
       parts: project.parts,
-      isPublic: true,
+      isPublic: nextIsPublic,
       authorId: currentUser.uid,
       createdAt: serverTimestamp(),
     };
@@ -858,8 +1659,16 @@ export default function App() {
       await setDoc(doc(db, 'projects', project.id), payload);
       setCloudProjects((prev) => [
         ...prev,
-        { ...project, isPublic: true, authorId: currentUser.uid, isCustom: true },
+        {
+          ...project,
+          buildProjectId,
+          isPublic: nextIsPublic,
+          authorId: currentUser.uid,
+          isCustom: true,
+        },
       ]);
+      await syncLogPhotos(project.id, buildProjectId, logPhotos, removedPhotoIds, nextIsPublic);
+      setActiveBuildView(buildProjectId);
       setExpandedProjectId(project.id);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
@@ -868,14 +1677,48 @@ export default function App() {
 
   const handleDeleteCustomProject = async (id: string) => {
     if (!isOwner) return;
+    const isBuiltInEntry = INITIAL_PROJECTS.some((item) => item.id === id);
     try {
       await deleteDoc(doc(db, 'projects', id));
       setCloudProjects((prev) => prev.filter((item) => item.id !== id));
+
+      // Remove orphaned cloud log photos only when deleting a custom entry (not when resetting a starter entry)
+      if (!isBuiltInEntry) {
+        const orphanIds = new Set(
+          cloudLogPhotos.filter((item) => item.logEntryId === id).map((item) => item.id)
+        );
+        try {
+          const orphanSnap = await getDocs(
+            query(collection(db, 'logPhotos'), where('logEntryId', '==', id), limit(100))
+          );
+          orphanSnap.docs.forEach((snapshot) => orphanIds.add(snapshot.id));
+        } catch {
+          // Proceed with deleting any already-loaded orphan IDs
+        }
+
+        for (const photoId of orphanIds) {
+          await deleteDoc(doc(db, 'logPhotos', photoId));
+        }
+        if (orphanIds.size > 0) {
+          setCloudLogPhotos((prev) => prev.filter((item) => !orphanIds.has(item.id)));
+        }
+      }
+
       if (expandedProjectId === id) {
         setExpandedProjectId(INITIAL_PROJECTS[0].id);
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
+    }
+  };
+
+  const handleDeleteLogPhoto = async (photo: LogEntryPhoto) => {
+    if (!isOwner || !photo.isCustom) return;
+    try {
+      await deleteDoc(doc(db, 'logPhotos', photo.id));
+      setCloudLogPhotos((prev) => prev.filter((item) => item.id !== photo.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `logPhotos/${photo.id}`);
     }
   };
 
@@ -1049,7 +1892,8 @@ export default function App() {
                       {String(visibleAllPhotos.length).padStart(2, '0')} frames
                     </span>
                     <span aria-hidden="true" className="mx-2 text-[#A2E0E8]/35">·</span>
-                    {allProjects.length} build projects
+                    {displayedBuildProjects.length}{' '}
+                    {displayedBuildProjects.length === 1 ? 'build project' : 'build projects'}
                   </p>
                 </div>
 
@@ -1299,177 +2143,590 @@ export default function App() {
                   })}
                 </div>
               )}
+
+              {hasMorePhotos && (
+                <div className="mt-10 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMorePhotos}
+                    onClick={() => void handleLoadMorePhotos()}
+                    className="px-5 py-2.5 text-xs font-medium text-[#EEF7F8] bg-[#123B45] hover:bg-[#174752] border border-[#A2E0E8]/18 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {loadingMorePhotos ? 'Loading more frames...' : 'Load more frames'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
 
-        {/* Custom Build & Modification Projects */}
+        {/* Build Projects Cover Grid & Per-Project Logbook (mirrors Collections style) */}
         <section
           id="projects"
           className="border-t border-[#A2E0E8]/14 bg-[#0E3038]/68 backdrop-blur-[1px] scroll-mt-16"
         >
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-20 lg:py-24">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 mb-12">
-              <div>
-                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
-                  Build &amp; Mod Projects
-                </h2>
-                <p className="text-sm text-[#B4D3D8] mt-2 max-w-[58ch]">
-                  Garage work completed around riding seasons—focused on clean lines,
-                  weight reduction, and responsive backroad damping.
-                </p>
-              </div>
-              {isOwner && (
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-16 sm:py-20 lg:py-24">
+            {/* Compact Build Projects Strip */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#A2E0E8]/14">
+              <div
+                role="tablist"
+                aria-label="Build projects"
+                className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar -mb-px"
+              >
                 <button
                   type="button"
-                  onClick={() => handleOpenAddModal('project')}
-                  className="self-start sm:self-auto px-4 py-2 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  role="tab"
+                  aria-selected={effectiveBuildView === 'grid'}
+                  onClick={() => setActiveBuildView('grid')}
+                  className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    effectiveBuildView === 'grid'
+                      ? 'text-[#EEF7F8]'
+                      : 'text-[#83AEB5] hover:text-[#D9EEF0]'
+                  }`}
                 >
-                  Log Project
+                  Build Projects
+                  <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]">
+                    {displayedBuildProjects.length}
+                  </span>
+                  {effectiveBuildView === 'grid' && (
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                  )}
                 </button>
+
+                <span aria-hidden="true" className="w-px h-3.5 bg-[#A2E0E8]/20 mb-3 shrink-0" />
+
+                {displayedBuildProjects.map((proj) => {
+                  const isActive = effectiveBuildView === proj.id;
+                  const entryCount = getBuildEntryCount(proj.id);
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setActiveBuildView(proj.id);
+                        const firstEntry = allProjects.find(
+                          (entry) =>
+                            (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID) === proj.id
+                        );
+                        setExpandedProjectId(firstEntry?.id ?? '');
+                      }}
+                      className={`relative pb-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'text-[#EEF7F8]'
+                          : proj.hidden
+                            ? 'text-[#83AEB5]/60 hover:text-[#B4D3D8]'
+                            : 'text-[#83AEB5] hover:text-[#D9EEF0]'
+                      }`}
+                    >
+                      {proj.name}
+                      <span className="ml-1.5 font-mono text-xs tabular-nums text-[#83AEB5]/80">
+                        {entryCount}
+                      </span>
+                      {isActive && (
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D93848] rounded-full" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {isOwner && (
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto pb-1 sm:pb-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenManageBuildProjects(null)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    Manage Projects
+                  </button>
+                </div>
               )}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-              {/* Macro Engine & Exhaust Detail Anchor */}
-              <div className="lg:col-span-5 lg:sticky lg:top-24">
-                <div className="relative rounded-[28px] overflow-hidden bg-[#0E3038] aspect-[3/4] max-h-[580px] w-full photo-edge-blend-alt">
-                  <SafeImage
-                    src={ENGINE_DETAIL_IMAGE_URL}
-                    alt="Close-up of Honda CB1000R brushed aluminum radiator shroud, inline-four engine, heat-blued titanium headers, and single-sided swingarm"
-                    fallbackTitle="CB1000R Engine Detail"
-                    className="w-full h-full object-cover object-center photo-feathered-mask-soft"
-                  />
-                  <div
-                    className="absolute inset-0 pointer-events-none"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse 92% 88% at 50% 48%, transparent 48%, rgba(14, 48, 56, 0.85) 100%)',
-                    }}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0E3038] via-transparent to-transparent pointer-events-none" />
-                  <div className="absolute bottom-0 inset-x-0 p-6">
-                    <p className="text-sm font-semibold text-[#EEF7F8]">
-                      Heat-Blued Titanium &amp; Pro-Arm Study
-                    </p>
-                    <p className="text-xs text-[#CCE4E8] mt-1 font-mono tabular-nums">
-                      -5.0 kg cumulative reduction · 16.0 garage hrs
+            {effectiveBuildView === 'grid' ? (
+              /* VIEW 1: Build Projects Cover Grid */
+              <div className="pt-8 sm:pt-10">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                  <div>
+                    <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
+                      Build Projects
+                    </h2>
+                    <p className="text-sm text-[#B4D3D8] mt-2">
+                      Select a project to open its full logbook, parts list, and progress photos.
                     </p>
                   </div>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenManageBuildProjects(null)}
+                      className="self-start sm:self-auto inline-flex items-center gap-1.5 text-xs font-medium text-[#CCE4E8] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      Add Build Project
+                    </button>
+                  )}
                 </div>
-              </div>
 
-              {/* Expandable Project Ledger */}
-              <div className="lg:col-span-7 divide-y divide-[#A2E0E8]/14 border-y border-[#A2E0E8]/14">
-                {allProjects.map((project) => {
-                  const isOpen = expandedProjectId === project.id;
-                  return (
-                    <div key={project.id} className="py-5 sm:py-6">
+                {displayedBuildProjects.length === 0 ? (
+                  <div className="rounded-3xl bg-[#123B45]/55 p-12 text-center">
+                    <p className="text-sm text-[#B4D3D8] mb-4">
+                      No build projects published yet.
+                    </p>
+                    {isOwner && (
                       <button
                         type="button"
-                        onClick={() => setExpandedProjectId(isOpen ? '' : project.id)}
-                        aria-expanded={isOpen}
-                        className="w-full flex items-start justify-between gap-4 text-left cursor-pointer group"
+                        onClick={() => handleOpenManageBuildProjects(null)}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#B4D3D8] mb-1.5">
-                            <span className="font-mono tabular-nums text-[#EEF7F8]">
-                              {project.index}.
-                            </span>
-                            <span>{project.category}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{project.status}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">{project.date}</span>
-                          </div>
-                          <h3 className="text-lg sm:text-xl font-semibold text-[#EEF7F8] group-hover:text-[#F48791] transition-colors tracking-tight">
-                            {project.title}
-                          </h3>
-                          <p className="text-sm text-[#B4D3D8] mt-1.5 leading-relaxed">
-                            {project.summary}
+                        Create First Build Project
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                    {displayedBuildProjects.map((proj, idx) => {
+                      const entryCount = getBuildEntryCount(proj.id);
+                      const photoCount = getBuildPhotoCount(proj.id);
+                      const coverUrl = getBuildCover(proj);
+                      const spanClass = getCollectionCardSpan(idx, displayedBuildProjects.length);
+                      const heightClass = getCollectionCardHeight(
+                        idx,
+                        displayedBuildProjects.length
+                      );
+
+                      return (
+                        <div
+                          key={proj.id}
+                          className={`group relative rounded-[26px] overflow-hidden bg-[#0A252C]/80 photo-edge-blend-alt ${spanClass} ${heightClass} ${
+                            proj.hidden ? 'opacity-65 ring-1 ring-[#A2E0E8]/20' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveBuildView(proj.id);
+                              const firstEntry = allProjects.find(
+                                (entry) =>
+                                  (entry.buildProjectId || DEFAULT_BUILD_PROJECT_ID) === proj.id
+                              );
+                              setExpandedProjectId(firstEntry?.id ?? '');
+                            }}
+                            aria-label={`Open ${proj.name} build logbook (${entryCount} entries)`}
+                            className="relative w-full h-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D93848]"
+                          >
+                            {coverUrl ? (
+                              <SafeImage
+                                src={coverUrl}
+                                alt={`${proj.name} build project cover`}
+                                fallbackTitle={proj.name}
+                                className="w-full h-full object-cover object-center photo-feathered-mask transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                              />
+                            ) : (
+                              <div className="w-full h-full bg-gradient-to-br from-[#123B45] to-[#0A252C]" />
+                            )}
+                            <div
+                              className="absolute inset-0 pointer-events-none"
+                              style={{
+                                background:
+                                  'radial-gradient(ellipse 92% 88% at 50% 48%, transparent 48%, rgba(14, 48, 56, 0.85) 100%)',
+                              }}
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#0E3038]/95 via-[#0E3038]/30 to-transparent pointer-events-none" />
+
+                            <div className="absolute bottom-0 inset-x-0 p-6 sm:p-7 flex items-end justify-between gap-4 pr-16">
+                              <div className="min-w-0">
+                                <h3 className="text-xl sm:text-2xl font-semibold text-[#EEF7F8] tracking-tight truncate">
+                                  {proj.name}
+                                </h3>
+                                <p className="text-xs text-[#CCE4E8] mt-1.5 line-clamp-1">
+                                  <span className="font-mono tabular-nums">
+                                    {String(entryCount).padStart(2, '0')}{' '}
+                                    {entryCount === 1 ? 'log entry' : 'log entries'}
+                                  </span>
+                                  {photoCount > 0 && (
+                                    <>
+                                      <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">
+                                        ·
+                                      </span>
+                                      <span className="font-mono tabular-nums">
+                                        {photoCount} {photoCount === 1 ? 'photo' : 'photos'}
+                                      </span>
+                                    </>
+                                  )}
+                                  <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">
+                                    ·
+                                  </span>
+                                  {proj.status}
+                                  {proj.hidden && (
+                                    <>
+                                      <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">
+                                        ·
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 text-[#FCA5A5]">
+                                        <EyeOff className="w-3 h-3" aria-hidden="true" />
+                                        Hidden
+                                      </span>
+                                    </>
+                                  )}
+                                  {proj.description && (
+                                    <>
+                                      <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/45">
+                                        ·
+                                      </span>
+                                      {proj.description}
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+                          </button>
+
+                          {isOwner ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenManageBuildProjects(proj.id)}
+                              aria-label={`Edit ${proj.name} build project`}
+                              title={`Edit ${proj.name}`}
+                              className="absolute bottom-6 right-6 z-10 p-2 text-[#EEF7F8]/90 hover:text-white bg-[#0A252C]/75 hover:bg-[#174752] rounded-xl backdrop-blur-sm transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          ) : (
+                            <ArrowUpRight
+                              className="absolute bottom-7 right-6 z-10 w-4 h-4 text-[#D9EEF0]/80 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform pointer-events-none"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* VIEW 2: Selected Build Project Logbook */
+              activeBuildProject && (
+                <div className="pt-8 sm:pt-10">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setActiveBuildView('grid')}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#83AEB5] hover:text-[#EEF7F8] transition-colors mb-3 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                        All Build Projects
+                      </button>
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#EEF7F8]">
+                          {activeBuildProject.name}
+                        </h2>
+                        <span className="font-mono text-xs tabular-nums text-[#83AEB5]">
+                          {activeBuildProject.status}
+                          <span aria-hidden="true" className="mx-1.5 text-[#A2E0E8]/35">·</span>
+                          {String(activeBuildEntries.length).padStart(2, '0')}{' '}
+                          {activeBuildEntries.length === 1 ? 'entry' : 'entries'}
+                        </span>
+                        {activeBuildProject.hidden && (
+                          <span className="inline-flex items-center gap-1 text-xs text-[#FCA5A5]">
+                            <EyeOff className="w-3 h-3" aria-hidden="true" />
+                            Hidden from visitors
+                          </span>
+                        )}
+                      </div>
+                      {activeBuildProject.description && (
+                        <p className="text-sm text-[#B4D3D8] mt-2 max-w-[62ch]">
+                          {activeBuildProject.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {isOwner && (
+                      <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-end">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenManageBuildProjects(activeBuildProject.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          Edit Project
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddModal('project')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          Add Log Entry
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+                    {/* Sticky Project Cover Anchor */}
+                    <div className="lg:col-span-5 lg:sticky lg:top-24">
+                      <div className="relative rounded-[28px] overflow-hidden bg-[#0E3038] aspect-[4/3] lg:aspect-[3/4] max-h-[560px] w-full photo-edge-blend-alt">
+                        {getBuildCover(activeBuildProject) ? (
+                          <SafeImage
+                            src={getBuildCover(activeBuildProject)}
+                            alt={`${activeBuildProject.name} cover photograph`}
+                            fallbackTitle={activeBuildProject.name}
+                            className="w-full h-full object-cover object-center photo-feathered-mask-soft"
+                          />
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-[#123B45] to-[#0A252C]" />
+                        )}
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            background:
+                              'radial-gradient(ellipse 92% 88% at 50% 48%, transparent 48%, rgba(14, 48, 56, 0.85) 100%)',
+                          }}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0E3038] via-transparent to-transparent pointer-events-none" />
+                        <div className="absolute bottom-0 inset-x-0 p-6">
+                          <p className="text-sm font-semibold text-[#EEF7F8]">
+                            {activeBuildProject.name} Logbook
+                          </p>
+                          <p className="text-xs text-[#CCE4E8] mt-1 font-mono tabular-nums">
+                            {activeBuildEntries.length}{' '}
+                            {activeBuildEntries.length === 1 ? 'entry' : 'entries'} ·{' '}
+                            {getBuildPhotoCount(activeBuildProject.id)}{' '}
+                            {getBuildPhotoCount(activeBuildProject.id) === 1
+                              ? 'log photo'
+                              : 'log photos'}
                           </p>
                         </div>
-                        <ChevronDown
-                          className={`w-5 h-5 text-[#83AEB5] shrink-0 mt-1 transition-transform duration-200 ${
-                            isOpen ? 'rotate-180 text-[#EEF7F8]' : ''
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                      </div>
+                    </div>
 
-                      {isOpen && (
-                        <div className="mt-5 pt-5 border-t border-[#A2E0E8]/12 space-y-5">
-                          <p className="text-sm leading-relaxed text-[#CCE4E8]">
-                            {project.notes}
+                    {/* Expandable Logbook Entries */}
+                    <div className="lg:col-span-7">
+                      {activeBuildEntries.length === 0 ? (
+                        <div className="rounded-3xl bg-[#123B45]/55 p-12 text-center border border-[#A2E0E8]/12">
+                          <p className="text-sm text-[#B4D3D8] mb-4">
+                            No logbook entries in {activeBuildProject.name} yet.
                           </p>
-
-                          <div className="flex flex-wrap gap-x-8 gap-y-3 text-xs">
-                            <div>
-                              <span className="text-[#83AEB5] block mb-0.5">Bench Time</span>
-                              <span className="font-mono tabular-nums text-[#EEF7F8]">
-                                {project.hours}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-[#83AEB5] block mb-0.5">Weight Delta</span>
-                              <span className="font-mono tabular-nums text-[#EEF7F8]">
-                                {project.weightDelta}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-[#83AEB5] block mb-0.5">Status</span>
-                              <span className="text-[#EEF7F8]">{project.status}</span>
-                            </div>
-                          </div>
-
-                          <div>
-                            <p className="text-xs text-[#83AEB5] mb-2">Parts &amp; Steps</p>
-                            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-[#CCE4E8]">
-                              {project.parts.map((part, idx) => (
-                                <li key={`${part}-${idx}`} className="flex items-start gap-2">
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-[#D93848] mt-0.5 select-none"
-                                  >
-                                    —
-                                  </span>
-                                  <span>{part}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-
                           {isOwner && (
-                            <div className="pt-2 flex flex-wrap items-center gap-5">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditProject(project)}
-                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#EEF7F8] hover:text-[#F48791] transition-colors cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                                Edit project
-                              </button>
-                              {project.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAddModal('project')}
+                              className="px-4 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer"
+                            >
+                              Add First Log Entry
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[#A2E0E8]/14 border-y border-[#A2E0E8]/14">
+                          {activeBuildEntries.map((entry) => {
+                            const isOpen = expandedProjectId === entry.id;
+                            const entryPhotos = getLogPhotosForEntry(entry.id);
+                            return (
+                              <div key={entry.id} className="py-5 sm:py-6">
                                 <button
                                   type="button"
-                                  onClick={() => void handleDeleteCustomProject(project.id)}
-                                  className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5] hover:text-red-200 cursor-pointer"
+                                  onClick={() => setExpandedProjectId(isOpen ? '' : entry.id)}
+                                  aria-expanded={isOpen}
+                                  className="w-full flex items-start justify-between gap-4 text-left cursor-pointer group"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  {INITIAL_PROJECTS.some((item) => item.id === project.id)
-                                    ? 'Reset to default'
-                                    : 'Remove custom project'}
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#B4D3D8] mb-1.5">
+                                      <span className="font-mono tabular-nums text-[#EEF7F8]">
+                                        {entry.index}.
+                                      </span>
+                                      <span>{entry.category}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{entry.status}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-mono tabular-nums">{entry.date}</span>
+                                      {entryPhotos.length > 0 && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-mono tabular-nums text-[#9EE2EC]">
+                                            {entryPhotos.length}{' '}
+                                            {entryPhotos.length === 1 ? 'photo' : 'photos'}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                    <h3 className="text-lg sm:text-xl font-semibold text-[#EEF7F8] group-hover:text-[#F48791] transition-colors tracking-tight">
+                                      {entry.title}
+                                    </h3>
+                                    <p className="text-sm text-[#B4D3D8] mt-1.5 leading-relaxed">
+                                      {entry.summary}
+                                    </p>
+                                  </div>
+                                  <ChevronDown
+                                    className={`w-5 h-5 text-[#83AEB5] shrink-0 mt-1 transition-transform duration-200 ${
+                                      isOpen ? 'rotate-180 text-[#EEF7F8]' : ''
+                                    }`}
+                                    aria-hidden="true"
+                                  />
                                 </button>
-                              )}
-                            </div>
+
+                                {isOpen && (
+                                  <div className="mt-5 pt-5 border-t border-[#A2E0E8]/12 space-y-5">
+                                    <p className="text-sm leading-relaxed text-[#CCE4E8]">
+                                      {entry.notes}
+                                    </p>
+
+                                    <div className="flex flex-wrap gap-x-8 gap-y-3 text-xs">
+                                      <div>
+                                        <span className="text-[#83AEB5] block mb-0.5">
+                                          Bench Time
+                                        </span>
+                                        <span className="font-mono tabular-nums text-[#EEF7F8]">
+                                          {entry.hours}
+                                        </span>
+                                      </div>
+                                      <div>
+                                        <span className="text-[#83AEB5] block mb-0.5">
+                                          Weight Delta
+                                        </span>
+                                        <span className="font-mono tabular-nums text-[#EEF7F8]">
+                                          {entry.weightDelta}
+                                        </span>
+                                      </div>
+                                      <div>
+                                        <span className="text-[#83AEB5] block mb-0.5">Status</span>
+                                        <span className="text-[#EEF7F8]">{entry.status}</span>
+                                      </div>
+                                    </div>
+
+                                    <div>
+                                      <p className="text-xs text-[#83AEB5] mb-2">
+                                        Parts &amp; Steps
+                                      </p>
+                                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-[#CCE4E8]">
+                                        {entry.parts.map((part, idx) => (
+                                          <li
+                                            key={`${part}-${idx}`}
+                                            className="flex items-start gap-2"
+                                          >
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#D93848] mt-0.5 select-none"
+                                            >
+                                              —
+                                            </span>
+                                            <span>{part}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+
+                                    {/* Log Entry Photos */}
+                                    {entryPhotos.length > 0 && (
+                                      <div className="space-y-2.5">
+                                        <p className="text-xs text-[#83AEB5]">
+                                          Entry Photos ({entryPhotos.length})
+                                        </p>
+                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                          {entryPhotos.map((photo, photoIdx) => (
+                                            <div key={photo.id} className="group relative">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  openLogPhotoLightbox(entry, entryPhotos, photoIdx)
+                                                }
+                                                className="w-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D93848] rounded-xl"
+                                              >
+                                                <div className="aspect-[4/3] w-full rounded-xl overflow-hidden bg-[#0A252C] photo-edge-blend-alt">
+                                                  <SafeImage
+                                                    src={photo.imageUrl}
+                                                    alt={photo.caption || entry.title}
+                                                    className="w-full h-full object-cover photo-feathered-mask transition-transform duration-300 group-hover:scale-[1.04]"
+                                                  />
+                                                </div>
+                                                {photo.caption && (
+                                                  <p className="mt-1.5 text-[11px] text-[#83AEB5] line-clamp-1">
+                                                    {photo.caption}
+                                                  </p>
+                                                )}
+                                              </button>
+                                              {isOwner && photo.isCustom && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => void handleDeleteLogPhoto(photo)}
+                                                  title="Remove photo"
+                                                  aria-label="Remove log photo"
+                                                  className="absolute top-2 right-2 p-1.5 bg-[#0A252C]/80 text-[#FCA5A5] hover:text-red-200 hover:bg-red-950/90 rounded-lg opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                                </button>
+                                              )}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {isOwner && (
+                                      <div className="pt-2 flex flex-wrap items-center gap-5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenEditProject(entry)}
+                                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#EEF7F8] hover:text-[#F48791] transition-colors cursor-pointer"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                          Edit entry &amp; photos
+                                        </button>
+                                        {entry.isCustom && (
+                                          <button
+                                            type="button"
+                                            onClick={() => void handleDeleteCustomProject(entry.id)}
+                                            className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5] hover:text-red-200 cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                            {INITIAL_PROJECTS.some((item) => item.id === entry.id)
+                                              ? 'Reset to default'
+                                              : 'Remove log entry'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(hasMoreProjects || hasMoreLogPhotos) && (
+                        <div className="mt-8 flex flex-wrap justify-center gap-3">
+                          {hasMoreProjects && (
+                            <button
+                              type="button"
+                              disabled={loadingMoreProjects}
+                              onClick={() => void handleLoadMoreProjects()}
+                              className="px-5 py-2 text-xs font-medium text-[#EEF7F8] bg-[#123B45] hover:bg-[#174752] border border-[#A2E0E8]/18 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              {loadingMoreProjects ? 'Loading entries...' : 'Load more log entries'}
+                            </button>
+                          )}
+                          {hasMoreLogPhotos && (
+                            <button
+                              type="button"
+                              disabled={loadingMoreLogPhotos}
+                              onClick={() => void handleLoadMoreLogPhotos()}
+                              className="px-5 py-2 text-xs font-medium text-[#EEF7F8] bg-[#123B45] hover:bg-[#174752] border border-[#A2E0E8]/18 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              {loadingMoreLogPhotos ? 'Loading photos...' : 'Load more entry photos'}
+                            </button>
                           )}
                         </div>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                  </div>
+                </div>
+              )
+            )}
           </div>
         </section>
       </main>
@@ -1518,25 +2775,54 @@ export default function App() {
       </footer>
 
       <LightboxModal
-        photo={activeLightboxPhoto}
-        photos={contactSheetPhotos}
-        currentIndex={lightboxIndex ?? 0}
-        onClose={() => setLightboxIndex(null)}
-        onSelectIndex={(index) => setLightboxIndex(index)}
-        onPrev={() =>
-          setLightboxIndex((prev) =>
-            prev === null
-              ? null
-              : (prev - 1 + contactSheetPhotos.length) % contactSheetPhotos.length
-          )
+        photo={
+          logLightbox ? logLightbox.photos[logLightbox.index] ?? null : activeLightboxPhoto
         }
-        onNext={() =>
-          setLightboxIndex((prev) =>
-            prev === null ? null : (prev + 1) % contactSheetPhotos.length
-          )
+        photos={logLightbox ? logLightbox.photos : contactSheetPhotos}
+        currentIndex={logLightbox ? logLightbox.index : (lightboxIndex ?? 0)}
+        onClose={() => {
+          setLightboxIndex(null);
+          setLogLightbox(null);
+        }}
+        onSelectIndex={(index) => {
+          if (logLightbox) {
+            setLogLightbox({ ...logLightbox, index });
+          } else {
+            setLightboxIndex(index);
+          }
+        }}
+        onPrev={() => {
+          if (logLightbox) {
+            setLogLightbox({
+              ...logLightbox,
+              index:
+                (logLightbox.index - 1 + logLightbox.photos.length) %
+                logLightbox.photos.length,
+            });
+          } else {
+            setLightboxIndex((prev) =>
+              prev === null
+                ? null
+                : (prev - 1 + contactSheetPhotos.length) % contactSheetPhotos.length
+            );
+          }
+        }}
+        onNext={() => {
+          if (logLightbox) {
+            setLogLightbox({
+              ...logLightbox,
+              index: (logLightbox.index + 1) % logLightbox.photos.length,
+            });
+          } else {
+            setLightboxIndex((prev) =>
+              prev === null ? null : (prev + 1) % contactSheetPhotos.length
+            );
+          }
+        }}
+        onEdit={!logLightbox && isOwner ? handleOpenEditPhoto : undefined}
+        onDeleteCustom={
+          !logLightbox && isOwner ? (id) => void handleDeleteCustomPhoto(id) : undefined
         }
-        onEdit={isOwner ? handleOpenEditPhoto : undefined}
-        onDeleteCustom={isOwner ? (id) => void handleDeleteCustomPhoto(id) : undefined}
         isBuiltInPhoto={(id) => INITIAL_PHOTOS.some((item) => item.id === id)}
       />
 
@@ -1562,12 +2848,39 @@ export default function App() {
       )}
 
       {isOwner && (
+        <ManageBuildProjectsDrawer
+          isOpen={projectsDrawerOpen}
+          projects={activeBuildProjects}
+          removedBuiltIns={removedBuiltInBuildProjects}
+          allLogEntries={allProjects}
+          allLogPhotos={allLogPhotos}
+          allGalleryPhotos={allPhotos}
+          defaultBuildProjectId={DEFAULT_BUILD_PROJECT_ID}
+          initialEditProjectId={projectsDrawerEditId}
+          onClose={() => {
+            setProjectsDrawerOpen(false);
+            setProjectsDrawerEditId(null);
+          }}
+          onAddProjectCollection={handleAddBuildProject}
+          onUpdateProjectCollection={handleUpdateBuildProject}
+          onToggleVisibility={handleToggleBuildProjectVisibility}
+          onReorderProjects={handleReorderBuildProjects}
+          onDeleteProjectCollection={handleDeleteBuildProject}
+          onResetBuiltIn={handleResetBuiltInBuildProject}
+          onRestoreBuiltIn={handleRestoreBuiltInBuildProject}
+        />
+      )}
+
+      {isOwner && (
         <AddEntryModal
           isOpen={modalOpen}
           initialTab={modalInitialTab}
           editingProject={editingProject}
           editingPhoto={editingPhoto}
           defaultPhotoCategory={activeCollection?.name}
+          defaultBuildProjectId={activeBuildProject?.id ?? DEFAULT_BUILD_PROJECT_ID}
+          buildProjects={activeBuildProjects}
+          editingLogPhotos={editingLogPhotos}
           categories={availableCategoryNames}
           onAddCategory={handleAddCategory}
           onClose={() => {
@@ -1579,7 +2892,9 @@ export default function App() {
           onUpdatePhoto={handleUpdatePhoto}
           onAddProject={handleAddProject}
           onUpdateProject={handleUpdateProject}
-          nextProjectIndex={allProjects.length + 1}
+          nextProjectIndex={
+            activeBuildProject ? activeBuildEntries.length + 1 : allProjects.length + 1
+          }
         />
       )}
     </div>

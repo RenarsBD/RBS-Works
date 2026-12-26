@@ -1,4 +1,11 @@
-import type { BuildProject, PhotoFrame, RidingRoute, SpecRow } from '../types';
+import type {
+  BuildCollection,
+  BuildProject,
+  LogEntryPhoto,
+  PhotoFrame,
+  RidingRoute,
+  SpecRow,
+} from '../types';
 
 export const HERO_IMAGE_URL = '/src/assets/images/hero_cb1000r_night_1798119262367.jpg';
 export const ENGINE_DETAIL_IMAGE_URL = '/src/assets/images/gallery_detail_engine_1798119263042.jpg';
@@ -133,9 +140,37 @@ export const INITIAL_PHOTOS: PhotoFrame[] = [
   },
 ];
 
+export const DEFAULT_BUILD_PROJECT_ID = 'default_cb1000r';
+
+export const INITIAL_BUILD_PROJECTS: Array<
+  Pick<BuildCollection, 'id' | 'name' | 'description' | 'status' | 'coverImageUrl' | 'order'>
+> = [
+  {
+    id: DEFAULT_BUILD_PROJECT_ID,
+    name: 'Honda CB1000R',
+    description:
+      'Garage work completed around riding seasons—clean lines, weight reduction, and responsive backroad damping.',
+    status: 'Active Build',
+    coverImageUrl: ENGINE_DETAIL_IMAGE_URL,
+    order: 0,
+  },
+];
+
+export const INITIAL_LOG_PHOTOS: LogEntryPhoto[] = [
+  {
+    id: 'logphoto_seed_titanium',
+    logEntryId: 'proj-titanium-exhaust',
+    buildProjectId: DEFAULT_BUILD_PROJECT_ID,
+    imageUrl: ENGINE_DETAIL_IMAGE_URL,
+    caption: 'Heat-blued titanium headers and open Pro-Arm rear wheel after the first 500 km heat cycle.',
+    order: 0,
+  },
+];
+
 export const INITIAL_PROJECTS: BuildProject[] = [
   {
     id: 'proj-titanium-exhaust',
+    buildProjectId: DEFAULT_BUILD_PROJECT_ID,
     index: '01',
     title: 'Titanium 4-into-1 Header & Compact Can',
     category: 'Exhaust & Flow',
@@ -156,6 +191,7 @@ export const INITIAL_PROJECTS: BuildProject[] = [
   },
   {
     id: 'proj-tail-and-cockpit',
+    buildProjectId: DEFAULT_BUILD_PROJECT_ID,
     index: '02',
     title: 'Minimal Tail Tidy & Machined Controls',
     category: 'Body & Ergonomics',
@@ -176,6 +212,7 @@ export const INITIAL_PROJECTS: BuildProject[] = [
   },
   {
     id: 'proj-suspension-setup',
+    buildProjectId: DEFAULT_BUILD_PROJECT_ID,
     index: '03',
     title: 'Showa SFF-BP Spring & Damping Dial-In',
     category: 'Chassis & Handling',
@@ -196,6 +233,7 @@ export const INITIAL_PROJECTS: BuildProject[] = [
   },
   {
     id: 'proj-protective-finish',
+    buildProjectId: DEFAULT_BUILD_PROJECT_ID,
     index: '04',
     title: 'Ceramic Matte Seal & Radiator Guard',
     category: 'Protection & Finish',

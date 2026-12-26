@@ -1,7 +1,21 @@
 import { useState, useEffect, type ChangeEvent, type FormEvent } from 'react';
-import { Upload, X } from 'lucide-react';
-import type { BuildProject, PhotoCategory, PhotoFrame, ProjectStatus } from '../types';
+import { Trash2, Upload, X } from 'lucide-react';
+import type {
+  BuildCollection,
+  BuildProject,
+  LogEntryPhoto,
+  PhotoCategory,
+  PhotoFrame,
+  ProjectStatus,
+} from '../types';
 import { compressImageToDataUrl, isValidImageUrlInput } from '../lib/imageUtils';
+
+export interface LogPhotoDraft {
+  id?: string;
+  imageUrl: string;
+  caption: string;
+  isExisting?: boolean;
+}
 
 interface AddEntryModalProps {
   isOpen: boolean;
@@ -9,13 +23,23 @@ interface AddEntryModalProps {
   editingProject?: BuildProject | null;
   editingPhoto?: PhotoFrame | null;
   defaultPhotoCategory?: string;
+  defaultBuildProjectId?: string;
+  buildProjects: BuildCollection[];
+  editingLogPhotos?: LogEntryPhoto[];
   categories: string[];
   onAddCategory?: (input: string | { name: string }) => Promise<string>;
   onClose: () => void;
   onAddPhoto: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
   onUpdatePhoto?: (photo: Omit<PhotoFrame, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
-  onAddProject: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
-  onUpdateProject?: (project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>) => Promise<void>;
+  onAddProject: (
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>,
+    logPhotos: LogPhotoDraft[]
+  ) => Promise<void>;
+  onUpdateProject?: (
+    project: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'>,
+    logPhotos: LogPhotoDraft[],
+    removedPhotoIds: string[]
+  ) => Promise<void>;
   nextProjectIndex: number;
 }
 
@@ -27,6 +51,9 @@ export function AddEntryModal({
   editingProject = null,
   editingPhoto = null,
   defaultPhotoCategory,
+  defaultBuildProjectId,
+  buildProjects,
+  editingLogPhotos = [],
   categories,
   onAddCategory,
   onClose,
@@ -65,7 +92,10 @@ export function AddEntryModal({
   const [shutter, setShutter] = useState('1/125s');
   const [iso, setIso] = useState('400');
 
-  // Project state
+  // Project log entry state
+  const [projBuildId, setProjBuildId] = useState<string>(
+    () => defaultBuildProjectId ?? buildProjects[0]?.id ?? 'default_cb1000r'
+  );
   const [projIndex, setProjIndex] = useState('');
   const [projTitle, setProjTitle] = useState('');
   const [projCategory, setProjCategory] = useState('Chassis & Handling');
@@ -78,14 +108,23 @@ export function AddEntryModal({
   const [projSummary, setProjSummary] = useState('');
   const [projNotes, setProjNotes] = useState('');
   const [projParts, setProjParts] = useState('');
+  const [logPhotoDrafts, setLogPhotoDrafts] = useState<LogPhotoDraft[]>([]);
+  const [removedLogPhotoIds, setRemovedLogPhotoIds] = useState<string[]>([]);
+  const [newLogPhotoUrl, setNewLogPhotoUrl] = useState('');
+  const [uploadingLogPhotos, setUploadingLogPhotos] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
     setAddingCategory(false);
     setNewCategoryName('');
+    setNewLogPhotoUrl('');
+    setRemovedLogPhotoIds([]);
     if (editingProject) {
       setTab('project');
+      setProjBuildId(
+        editingProject.buildProjectId ?? defaultBuildProjectId ?? buildProjects[0]?.id ?? 'default_cb1000r'
+      );
       setProjIndex(editingProject.index);
       setProjTitle(editingProject.title);
       setProjCategory(editingProject.category);
@@ -96,6 +135,14 @@ export function AddEntryModal({
       setProjSummary(editingProject.summary);
       setProjNotes(editingProject.notes);
       setProjParts(editingProject.parts.join('\n'));
+      setLogPhotoDrafts(
+        editingLogPhotos.map((item) => ({
+          id: item.id,
+          imageUrl: item.imageUrl,
+          caption: item.caption ?? '',
+          isExisting: true,
+        }))
+      );
     } else if (editingPhoto) {
       setTab('photo');
       setPhotoTitle(editingPhoto.title);
@@ -111,6 +158,7 @@ export function AddEntryModal({
       setAperture(editingPhoto.exif.aperture);
       setShutter(editingPhoto.exif.shutter);
       setIso(editingPhoto.exif.iso);
+      setLogPhotoDrafts([]);
     } else {
       setTab(initialTab);
       setPhotoTitle('');
@@ -130,6 +178,7 @@ export function AddEntryModal({
       setAperture('f/2.8');
       setShutter('1/125s');
       setIso('400');
+      setProjBuildId(defaultBuildProjectId ?? buildProjects[0]?.id ?? 'default_cb1000r');
       setProjIndex(String(nextProjectIndex).padStart(2, '0'));
       setProjTitle('');
       setProjCategory('Chassis & Handling');
@@ -140,8 +189,20 @@ export function AddEntryModal({
       setProjSummary('');
       setProjNotes('');
       setProjParts('');
+      setLogPhotoDrafts([]);
     }
-  }, [initialTab, isOpen, editingProject, editingPhoto, defaultPhotoCategory, nextProjectIndex, categories]);
+  }, [
+    initialTab,
+    isOpen,
+    editingProject,
+    editingPhoto,
+    editingLogPhotos,
+    defaultPhotoCategory,
+    defaultBuildProjectId,
+    buildProjects,
+    nextProjectIndex,
+    categories,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -188,11 +249,59 @@ export function AddEntryModal({
     setError('');
   };
 
+  const handleLogPhotoFilesChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setError('');
+    setUploadingLogPhotos(true);
+    try {
+      const additions: LogPhotoDraft[] = [];
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+        if (file.size > 15 * 1024 * 1024) {
+          throw new Error(`"${file.name}" is larger than 15 MB.`);
+        }
+        const compressed = await compressImageToDataUrl(file);
+        additions.push({ imageUrl: compressed, caption: '' });
+      }
+      if (additions.length > 0) {
+        setLogPhotoDrafts((prev) => [...prev, ...additions]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to process selected photos.');
+    } finally {
+      setUploadingLogPhotos(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddLogPhotoUrl = () => {
+    const trimmed = newLogPhotoUrl.trim();
+    if (!trimmed || !isValidImageUrlInput(trimmed)) {
+      setError('Enter a valid https:// image URL or upload a photo file.');
+      return;
+    }
+    setError('');
+    setLogPhotoDrafts((prev) => [...prev, { imageUrl: trimmed, caption: '' }]);
+    setNewLogPhotoUrl('');
+  };
+
+  const handleRemoveLogPhotoDraft = (idx: number) => {
+    const target = logPhotoDrafts[idx];
+    if (target?.isExisting && target.id) {
+      setRemovedLogPhotoIds((prev) => [...prev, target.id!]);
+    }
+    setLogPhotoDrafts((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const resetProjectForm = () => {
     setProjTitle('');
     setProjSummary('');
     setProjNotes('');
     setProjParts('');
+    setLogPhotoDrafts([]);
+    setRemovedLogPhotoIds([]);
+    setNewLogPhotoUrl('');
     setError('');
   };
 
@@ -263,7 +372,7 @@ export function AddEntryModal({
     const summary = projSummary.trim().slice(0, 400);
 
     if (!title || !summary) {
-      setError('Please enter a project title and short summary.');
+      setError('Please enter a log entry title and short summary.');
       return;
     }
 
@@ -273,8 +382,12 @@ export function AddEntryModal({
       .filter(Boolean)
       .slice(0, 20);
 
+    const resolvedBuildProjectId =
+      projBuildId || defaultBuildProjectId || buildProjects[0]?.id || 'default_cb1000r';
+
     const projectPayload: Omit<BuildProject, 'authorId' | 'createdAt' | 'isPublic'> = {
       id: editingProject ? editingProject.id : `project_${Date.now()}`,
+      buildProjectId: resolvedBuildProjectId,
       index: (
         projIndex.trim() ||
         (editingProject ? editingProject.index : String(nextProjectIndex).padStart(2, '0'))
@@ -295,14 +408,14 @@ export function AddEntryModal({
     setError('');
     try {
       if (editingProject && onUpdateProject) {
-        await onUpdateProject(projectPayload);
+        await onUpdateProject(projectPayload, logPhotoDrafts, removedLogPhotoIds);
       } else {
-        await onAddProject(projectPayload);
+        await onAddProject(projectPayload, logPhotoDrafts);
       }
       resetProjectForm();
       onClose();
     } catch {
-      setError('Could not save project. Please verify you are signed in as the site owner.');
+      setError('Could not save log entry. Please verify you are signed in as the site owner.');
     } finally {
       setSubmitting(false);
     }
@@ -325,7 +438,7 @@ export function AddEntryModal({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#A2E0E8]/12">
           <h2 className="text-lg font-semibold text-[#EEF7F8] tracking-tight">
-            {isEditingProject ? 'Edit Project' : isEditingPhoto ? 'Edit Photo' : 'Add Entry'}
+            {isEditingProject ? 'Edit Log Entry' : isEditingPhoto ? 'Edit Photo' : 'Add Entry'}
           </h2>
           <button
             type="button"
@@ -367,7 +480,7 @@ export function AddEntryModal({
                     : 'text-[#B4D3D8] hover:text-white'
                 }`}
               >
-                Add Project
+                Add Log Entry
               </button>
             </div>
           </div>
@@ -550,6 +663,7 @@ export function AddEntryModal({
                   <img
                     src={photoUrl}
                     alt="Preview"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                   <button
@@ -575,6 +689,9 @@ export function AddEntryModal({
                 placeholder="56.9496° N, 24.1052° E"
                 className={`${inputClass} font-mono tabular-nums`}
               />
+              <p className="mt-1 text-[11px] text-[#83AEB5]">
+                Avoid entering home or garage coordinates — this field is publicly visible.
+              </p>
             </div>
 
             <div>
@@ -659,9 +776,26 @@ export function AddEntryModal({
           </form>
         ) : (
           <form onSubmit={handleSubmitProject} className="p-6 space-y-4">
+            {buildProjects.length > 0 && (
+              <div>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Build Project</label>
+                <select
+                  value={projBuildId}
+                  onChange={(e) => setProjBuildId(e.target.value)}
+                  className={inputClass}
+                >
+                  {buildProjects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-[#B4D3D8] mb-1.5">Project Title</label>
+                <label className="block text-xs text-[#B4D3D8] mb-1.5">Log Entry Title</label>
                 <input
                   type="text"
                   maxLength={140}
@@ -785,6 +919,93 @@ export function AddEntryModal({
               />
             </div>
 
+            {/* Log Entry Photos */}
+            <div className="pt-3 border-t border-[#A2E0E8]/12 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-[#B4D3D8]">
+                  Log Entry Photos ({logPhotoDrafts.length})
+                </label>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#174752] hover:bg-[#1E5966] border border-[#A2E0E8]/18 rounded-lg text-xs font-medium text-[#EEF7F8] cursor-pointer whitespace-nowrap shrink-0 transition-colors">
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  {uploadingLogPhotos ? 'Processing...' : 'Upload Photos'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={uploadingLogPhotos}
+                    onChange={(e) => void handleLogPhotoFilesChange(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newLogPhotoUrl}
+                  onChange={(e) => setNewLogPhotoUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddLogPhotoUrl();
+                    }
+                  }}
+                  placeholder="Or paste https:// photo URL and click Add"
+                  className={inputClass}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddLogPhotoUrl}
+                  className="px-3.5 py-2 text-xs font-medium text-[#EEF7F8] bg-[#174752] hover:bg-[#1E5966] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Add
+                </button>
+              </div>
+
+              {logPhotoDrafts.length > 0 && (
+                <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                  {logPhotoDrafts.map((item, idx) => (
+                    <div
+                      key={item.id ?? `draft-${idx}`}
+                      className="flex items-start gap-2.5 p-2 rounded-xl bg-[#0A252C]/75 border border-[#A2E0E8]/12"
+                    >
+                      <div className="w-16 h-12 rounded-lg overflow-hidden bg-[#123B45] shrink-0">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.caption || `Log photo ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={item.caption}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setLogPhotoDrafts((prev) =>
+                            prev.map((draft, i) =>
+                              i === idx ? { ...draft, caption: value } : draft
+                            )
+                          );
+                        }}
+                        placeholder="Optional caption for this photo"
+                        className="flex-1 bg-[#123B45] border border-[#A2E0E8]/12 rounded-lg px-2.5 py-1.5 text-xs text-[#EEF7F8] placeholder-[#83AEB5] focus:outline-none focus:border-[#D93848]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveLogPhotoDraft(idx)}
+                        aria-label="Remove log photo"
+                        className="p-1.5 text-[#FCA5A5]/80 hover:text-red-200 hover:bg-red-500/15 rounded-lg transition-colors cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center justify-end gap-3 pt-3">
               <button
                 type="button"
@@ -796,14 +1017,14 @@ export function AddEntryModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || uploadingLogPhotos}
                 className="px-5 py-2 text-xs font-semibold text-white bg-[#D93848] hover:bg-[#C02B3A] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submitting
                   ? 'Saving...'
                   : isEditingProject
                     ? 'Save Changes'
-                    : 'Save Project'}
+                    : 'Save Log Entry'}
               </button>
             </div>
           </form>

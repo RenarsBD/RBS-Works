@@ -2736,7 +2736,7 @@ export default function App() {
         <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#83AEB5]">
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
             <p className="text-[#B4D3D8] font-medium">
-              Personal Motorcycle Photography &amp; Build Log
+              RBS Photography &amp; Builds
             </p>
             {authMessage && <span className="text-[#FCA5A5]">{authMessage}</span>}
           </div>

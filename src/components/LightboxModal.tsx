@@ -3,6 +3,12 @@ import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from 'lucide-react';
 import type { PhotoFrame } from '../types';
 import { SafeImage } from './SafeImage';
 
+interface LightboxDetailItem {
+  label: string;
+  value: string;
+  tabular?: boolean;
+}
+
 interface LightboxModalProps {
   photo: PhotoFrame | null;
   photos: PhotoFrame[];
@@ -14,6 +20,8 @@ interface LightboxModalProps {
   onEdit?: (photo: PhotoFrame) => void;
   onDeleteCustom?: (id: string) => void;
   isBuiltInPhoto?: (id: string) => boolean;
+  detailsHeading?: string;
+  detailItems?: LightboxDetailItem[];
 }
 
 export function LightboxModal({
@@ -27,6 +35,8 @@ export function LightboxModal({
   onEdit,
   onDeleteCustom,
   isBuiltInPhoto,
+  detailsHeading,
+  detailItems,
 }: LightboxModalProps) {
   useEffect(() => {
     if (!photo) return;
@@ -182,27 +192,46 @@ export function LightboxModal({
             </div>
 
             <div className="mt-8 pt-6 border-t border-[#A2E0E8]/14 space-y-3">
-              <div className="text-xs text-[#B4D3D8]">Exposure &amp; Gear</div>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-                <div>
-                  <dt className="text-[#83AEB5] mb-0.5">Camera</dt>
-                  <dd className="text-[#EEF7F8] font-mono">{photo.exif.camera}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#83AEB5] mb-0.5">Lens</dt>
-                  <dd className="text-[#EEF7F8] font-mono">{photo.exif.lens}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#83AEB5] mb-0.5">Aperture</dt>
-                  <dd className="text-[#EEF7F8] font-mono tabular-nums">{photo.exif.aperture}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#83AEB5] mb-0.5">Shutter / ISO</dt>
-                  <dd className="text-[#EEF7F8] font-mono tabular-nums">
-                    {photo.exif.shutter} · ISO {photo.exif.iso}
-                  </dd>
-                </div>
-              </dl>
+              <div className="text-xs text-[#B4D3D8]">
+                {detailsHeading ?? 'Exposure & Gear'}
+              </div>
+              {detailItems && detailItems.length > 0 ? (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                  {detailItems.map((item) => (
+                    <div key={item.label}>
+                      <dt className="text-[#83AEB5] mb-0.5">{item.label}</dt>
+                      <dd
+                        className={`text-[#EEF7F8] font-mono${
+                          item.tabular ? ' tabular-nums' : ''
+                        }`}
+                      >
+                        {item.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                  <div>
+                    <dt className="text-[#83AEB5] mb-0.5">Camera</dt>
+                    <dd className="text-[#EEF7F8] font-mono">{photo.exif.camera}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#83AEB5] mb-0.5">Lens</dt>
+                    <dd className="text-[#EEF7F8] font-mono">{photo.exif.lens}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#83AEB5] mb-0.5">Aperture</dt>
+                    <dd className="text-[#EEF7F8] font-mono tabular-nums">{photo.exif.aperture}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#83AEB5] mb-0.5">Shutter / ISO</dt>
+                    <dd className="text-[#EEF7F8] font-mono tabular-nums">
+                      {photo.exif.shutter} · ISO {photo.exif.iso}
+                    </dd>
+                  </div>
+                </dl>
+              )}
               {photo.coordinates && (
                 <p className="pt-3 text-[11px] font-mono tabular-nums text-[#83AEB5]">
                   {photo.coordinates}

@@ -2824,6 +2824,32 @@ export default function App() {
           !logLightbox && isOwner ? (id) => void handleDeleteCustomPhoto(id) : undefined
         }
         isBuiltInPhoto={(id) => INITIAL_PHOTOS.some((item) => item.id === id)}
+        detailsHeading={logLightbox ? 'Log Entry Details' : undefined}
+        detailItems={
+          logLightbox && logLightbox.photos[logLightbox.index]
+            ? [
+                {
+                  label: 'Status',
+                  value: logLightbox.photos[logLightbox.index].region,
+                },
+                {
+                  label: 'Bench Time',
+                  value: logLightbox.photos[logLightbox.index].exif.lens,
+                  tabular: true,
+                },
+                {
+                  label: 'Weight Delta',
+                  value: logLightbox.photos[logLightbox.index].exif.aperture,
+                  tabular: true,
+                },
+                {
+                  label: 'Build Date',
+                  value: logLightbox.photos[logLightbox.index].date,
+                  tabular: true,
+                },
+              ]
+            : undefined
+        }
       />
 
       {isOwner && (

@@ -90,6 +90,21 @@ interface PlanetFlyby {
   scaleMax: number;
 }
 
+interface SatelliteVariant {
+  busShape: 'box' | 'octagonal' | 'cylindrical';
+  busTheme: 'gold-mli' | 'titanium-silver' | 'slate-carbon' | 'copper-foil';
+  busWidth: number;
+  busHeight: number;
+  wingLayout: 'twin-pair' | 'single-long' | 'quad-cross' | 'angled-boom';
+  wingColor: 'teal' | 'cobalt' | 'emerald' | 'charcoal';
+  topAttachment: 'dish' | 'twin-whip' | 'relay-mast' | 'array-bar';
+  bottomAttachment: 'telescope' | 'thruster' | 'dual-sensors' | 'none';
+  radiatorStyle: 'side-plates' | 'folded-fins' | 'compact';
+  beaconCore: string;
+  beaconGlow: string;
+  tipColor: string;
+}
+
 interface CloseSatellite {
   x0: number;
   y0: number;
@@ -104,6 +119,7 @@ interface CloseSatellite {
   driftTilt: number;
   glintOffset: number;
   history: { x: number; y: number }[];
+  variant: SatelliteVariant;
 }
 
 const STAR_COLORS = ['#EEF7F8', '#C6EEF2', '#8CDCE5', '#68C2CF'];
@@ -624,6 +640,32 @@ export function GalaxyBackground() {
       };
     };
 
+    const pick = <T,>(items: readonly T[]): T =>
+      items[Math.floor(Math.random() * items.length)];
+
+    const createSatelliteVariant = (): SatelliteVariant => {
+      const beaconChoice = pick([
+        { core: '#FFF0F2', glow: 'rgba(244, 135, 145, ' },
+        { core: '#E6FDFF', glow: 'rgba(124, 236, 247, ' },
+        { core: '#FFF7D6', glow: 'rgba(252, 211, 77, ' },
+      ] as const);
+
+      return {
+        busShape: pick(['box', 'octagonal', 'cylindrical'] as const),
+        busTheme: pick(['gold-mli', 'titanium-silver', 'slate-carbon', 'copper-foil'] as const),
+        busWidth: 30 + Math.round(Math.random() * 8),
+        busHeight: 23 + Math.round(Math.random() * 5),
+        wingLayout: pick(['twin-pair', 'single-long', 'quad-cross', 'angled-boom'] as const),
+        wingColor: pick(['teal', 'cobalt', 'emerald', 'charcoal'] as const),
+        topAttachment: pick(['dish', 'twin-whip', 'relay-mast', 'array-bar'] as const),
+        bottomAttachment: pick(['telescope', 'thruster', 'dual-sensors', 'none'] as const),
+        radiatorStyle: pick(['side-plates', 'folded-fins', 'compact'] as const),
+        beaconCore: beaconChoice.core,
+        beaconGlow: beaconChoice.glow,
+        tipColor: pick(['#9BF0FA', '#FFE7A3', '#C9F5D9', '#E6F7FA'] as const),
+      };
+    };
+
     const spawnCloseSatellite = (now: number) => {
       // Origin deep in the starfield (slightly off-center)
       const originX = width * (0.34 + Math.random() * 0.32);
@@ -649,11 +691,16 @@ export function GalaxyBackground() {
         driftTilt: (Math.random() < 0.5 ? 1 : -1) * 0.26,
         glintOffset: Math.random() * Math.PI * 2,
         history: [],
+        variant: createSatelliteVariant(),
       };
       nextSatelliteTime = now + 120000 + Math.random() * 120000;
     };
 
     const drawCloseSatellite = (s: CloseSatellite, progress: number, time: number) => {
+      const v = s.variant;
+      const halfW = v.busWidth / 2;
+      const halfH = v.busHeight / 2;
+
       // True exponential depth approach so the satellite feels like rushing toward the camera
       const zStart = 12.0;
       const zEnd = 0.26;
@@ -709,217 +756,429 @@ export function GalaxyBackground() {
       ctx.arc(0, 0, 56, 0, Math.PI * 2);
       ctx.fill();
 
-      // Articulated truss booms connecting central bus to dual solar wings
-      ctx.strokeStyle = 'rgba(202, 236, 242, 0.78)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(-76, -3.5);
-      ctx.lineTo(76, -3.5);
-      ctx.moveTo(-76, 3.5);
-      ctx.lineTo(76, 3.5);
-      ctx.stroke();
-
-      // Diagonal truss cross-bracing between booms
-      ctx.strokeStyle = 'rgba(154, 212, 222, 0.52)';
-      ctx.lineWidth = 0.7;
-      for (const side of [-1, 1]) {
-        for (let bx = 14; bx <= 62; bx += 12) {
-          ctx.beginPath();
-          ctx.moveTo(side * bx, -3.5);
-          ctx.lineTo(side * (bx + 6), 3.5);
-          ctx.lineTo(side * (bx + 12), -3.5);
-          ctx.stroke();
-        }
-      }
+      // Solar wing palette per variant
+      const wingPalette =
+        v.wingColor === 'cobalt'
+          ? { a: '#102A48', b: '#255F9A', c: '#0F2540', grid: 'rgba(156, 206, 255, 0.36)' }
+          : v.wingColor === 'emerald'
+            ? { a: '#0D3832', b: '#1E7364', c: '#0B2F2B', grid: 'rgba(148, 236, 214, 0.36)' }
+            : v.wingColor === 'charcoal'
+              ? { a: '#18242A', b: '#394D56', c: '#162126', grid: 'rgba(182, 212, 222, 0.32)' }
+              : { a: '#0E3542', b: '#1F6C80', c: '#0F3B4A', grid: 'rgba(138, 224, 238, 0.36)' };
 
       // Detailed photovoltaic solar wing helper with sweeping sunlight reflection
       const sheenShift = ((progress * 2.2 + 0.2) % 1) * 1.4 - 0.2;
-      const drawSolarWing = (xStart: number, wingW: number, wingH: number) => {
+      const drawSolarWing = (xStart: number, yCenter: number, wingW: number, wingH: number) => {
+        const yTop = yCenter - wingH / 2;
         ctx.save();
-        const panelGrad = ctx.createLinearGradient(xStart, -wingH / 2, xStart + wingW, wingH / 2);
-        panelGrad.addColorStop(0, '#0E3542');
-        panelGrad.addColorStop(0.5, '#1F6C80');
-        panelGrad.addColorStop(1, '#0F3B4A');
+        const panelGrad = ctx.createLinearGradient(xStart, yTop, xStart + wingW, yTop + wingH);
+        panelGrad.addColorStop(0, wingPalette.a);
+        panelGrad.addColorStop(0.5, wingPalette.b);
+        panelGrad.addColorStop(1, wingPalette.c);
         ctx.fillStyle = panelGrad;
-        ctx.fillRect(xStart, -wingH / 2, wingW, wingH);
+        ctx.fillRect(xStart, yTop, wingW, wingH);
 
         // Moving sunlight specular band across the solar cells
         ctx.beginPath();
-        ctx.rect(xStart, -wingH / 2, wingW, wingH);
+        ctx.rect(xStart, yTop, wingW, wingH);
         ctx.clip();
         const sx = xStart + wingW * sheenShift;
-        const sheen = ctx.createLinearGradient(sx - 10, -wingH / 2, sx + 10, wingH / 2);
+        const sheen = ctx.createLinearGradient(sx - 10, yTop, sx + 10, yTop + wingH);
         sheen.addColorStop(0, 'rgba(210, 248, 255, 0)');
         sheen.addColorStop(0.5, 'rgba(210, 248, 255, 0.3)');
         sheen.addColorStop(1, 'rgba(210, 248, 255, 0)');
         ctx.fillStyle = sheen;
-        ctx.fillRect(xStart, -wingH / 2, wingW, wingH);
+        ctx.fillRect(xStart, yTop, wingW, wingH);
 
         // Fine photovoltaic cell grid
-        ctx.strokeStyle = 'rgba(138, 224, 238, 0.36)';
+        ctx.strokeStyle = wingPalette.grid;
         ctx.lineWidth = 0.55;
         for (let gx = xStart + 6; gx < xStart + wingW; gx += 6) {
           ctx.beginPath();
-          ctx.moveTo(gx, -wingH / 2);
-          ctx.lineTo(gx, wingH / 2);
+          ctx.moveTo(gx, yTop);
+          ctx.lineTo(gx, yTop + wingH);
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.moveTo(xStart, 0);
-        ctx.lineTo(xStart + wingW, 0);
+        ctx.moveTo(xStart, yCenter);
+        ctx.lineTo(xStart + wingW, yCenter);
         ctx.stroke();
         ctx.restore();
 
         // Crisp aluminum outer frame
         ctx.strokeStyle = 'rgba(188, 238, 246, 0.85)';
         ctx.lineWidth = 0.9;
-        ctx.strokeRect(xStart, -wingH / 2, wingW, wingH);
+        ctx.strokeRect(xStart, yTop, wingW, wingH);
       };
 
-      // Left & right twin solar wing pairs
-      drawSolarWing(-76, 26, 20);
-      drawSolarWing(-46, 26, 20);
-      drawSolarWing(20, 26, 20);
-      drawSolarWing(50, 26, 20);
+      const drawHorizontalTruss = (span: number, yCenter = 0) => {
+        ctx.strokeStyle = 'rgba(202, 236, 242, 0.78)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(-span, yCenter - 3.5);
+        ctx.lineTo(span, yCenter - 3.5);
+        ctx.moveTo(-span, yCenter + 3.5);
+        ctx.lineTo(span, yCenter + 3.5);
+        ctx.stroke();
 
-      // Wingtip marker lights (subtle cyan + warm white)
+        ctx.strokeStyle = 'rgba(154, 212, 222, 0.52)';
+        ctx.lineWidth = 0.7;
+        for (const side of [-1, 1]) {
+          for (let bx = Math.round(halfW); bx <= span - 12; bx += 12) {
+            ctx.beginPath();
+            ctx.moveTo(side * bx, yCenter - 3.5);
+            ctx.lineTo(side * (bx + 6), yCenter + 3.5);
+            ctx.lineTo(side * (bx + 12), yCenter - 3.5);
+            ctx.stroke();
+          }
+        }
+      };
+
       const tipBlink = Math.sin(time * 0.005 + s.glintOffset) > 0.35;
+      let wingSpan = 76;
+
+      if (v.wingLayout === 'single-long') {
+        wingSpan = 86;
+        drawHorizontalTruss(wingSpan);
+        drawSolarWing(-wingSpan, 0, wingSpan - halfW - 6, 17);
+        drawSolarWing(halfW + 6, 0, wingSpan - halfW - 6, 17);
+      } else if (v.wingLayout === 'quad-cross') {
+        wingSpan = 70;
+        drawHorizontalTruss(wingSpan, -7);
+        drawHorizontalTruss(wingSpan, 7);
+        drawSolarWing(-wingSpan, -8, 44, 10);
+        drawSolarWing(-wingSpan, 8, 44, 10);
+        drawSolarWing(wingSpan - 44, -8, 44, 10);
+        drawSolarWing(wingSpan - 44, 8, 44, 10);
+      } else if (v.wingLayout === 'angled-boom') {
+        wingSpan = 78;
+        ctx.strokeStyle = 'rgba(202, 236, 242, 0.78)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-halfW, 0);
+        ctx.lineTo(-wingSpan, -11);
+        ctx.moveTo(halfW, 0);
+        ctx.lineTo(wingSpan, 11);
+        ctx.stroke();
+        ctx.save();
+        ctx.rotate(0.14);
+        drawSolarWing(-wingSpan, 0, 24, 21);
+        drawSolarWing(-wingSpan + 28, 0, 24, 21);
+        drawSolarWing(wingSpan - 52, 0, 24, 21);
+        drawSolarWing(wingSpan - 24, 0, 24, 21);
+        ctx.restore();
+      } else {
+        wingSpan = 78;
+        drawHorizontalTruss(wingSpan);
+        drawSolarWing(-wingSpan, 0, 26, 20);
+        drawSolarWing(-wingSpan + 30, 0, 26, 20);
+        drawSolarWing(wingSpan - 56, 0, 26, 20);
+        drawSolarWing(wingSpan - 26, 0, 26, 20);
+      }
+
+      // Wingtip marker lights
       if (tipBlink) {
+        ctx.fillStyle = v.tipColor;
+        ctx.beginPath();
+        ctx.arc(-wingSpan, v.wingLayout === 'angled-boom' ? -11 : -10, 1.4, 0, Math.PI * 2);
+        ctx.arc(wingSpan, v.wingLayout === 'angled-boom' ? 11 : 10, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Top attachment variant
+      const pingCycle = (time * 0.00075 + s.glintOffset) % 1;
+      const drawPing = (px: number, py: number) => {
+        if (pingCycle < 0.7) {
+          const pingR = 3 + pingCycle * 22;
+          const pingAlpha = (1 - pingCycle / 0.7) * 0.42;
+          ctx.strokeStyle = `rgba(148, 236, 246, ${pingAlpha.toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.arc(px, py, pingR, Math.PI * 1.18, Math.PI * 1.82);
+          ctx.stroke();
+        }
+      };
+
+      if (v.topAttachment === 'twin-whip') {
+        ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(-6, -halfH);
+        ctx.lineTo(-14, -halfH - 18);
+        ctx.moveTo(6, -halfH);
+        ctx.lineTo(14, -halfH - 18);
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(-14, -halfH - 18, 1.2, 0, Math.PI * 2);
+        ctx.arc(14, -halfH - 18, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        drawPing(0, -halfH - 18);
+      } else if (v.topAttachment === 'relay-mast') {
+        ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfH);
+        ctx.lineTo(0, -halfH - 19);
+        ctx.moveTo(-7, -halfH - 13);
+        ctx.lineTo(7, -halfH - 13);
+        ctx.stroke();
         ctx.fillStyle = '#9BF0FA';
         ctx.beginPath();
-        ctx.arc(-76, -10, 1.4, 0, Math.PI * 2);
-        ctx.arc(76, 10, 1.4, 0, Math.PI * 2);
+        ctx.arc(0, -halfH - 20, 1.7, 0, Math.PI * 2);
         ctx.fill();
-      }
+        drawPing(0, -halfH - 20);
+      } else if (v.topAttachment === 'array-bar') {
+        ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfH);
+        ctx.lineTo(0, -halfH - 8);
+        ctx.stroke();
+        ctx.fillStyle = '#8CDCE5';
+        ctx.fillRect(-13, -halfH - 12, 26, 4);
+        ctx.strokeStyle = 'rgba(232, 250, 252, 0.82)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(-13, -halfH - 12, 26, 4);
+        drawPing(0, -halfH - 12);
+      } else {
+        ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfH);
+        ctx.lineTo(0, -halfH - 9);
+        ctx.stroke();
 
-      // Top high-gain parabolic dish antenna + pulsing telemetry signal arcs
-      ctx.strokeStyle = 'rgba(218, 244, 248, 0.85)';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(0, -13);
-      ctx.lineTo(0, -21);
-      ctx.stroke();
-
-      ctx.save();
-      ctx.translate(0, -24);
-      const dishGrad = ctx.createLinearGradient(-12, -5, 12, 5);
-      dishGrad.addColorStop(0, '#F0FAFC');
-      dishGrad.addColorStop(0.55, '#9BC6D0');
-      dishGrad.addColorStop(1, '#315E6B');
-      ctx.fillStyle = dishGrad;
-      ctx.strokeStyle = 'rgba(232, 250, 252, 0.82)';
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 12, 4.6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Feed horn tripod above dish
-      ctx.strokeStyle = 'rgba(210, 240, 246, 0.78)';
-      ctx.lineWidth = 0.65;
-      ctx.beginPath();
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(0, -9);
-      ctx.lineTo(7, 0);
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(0, -9, 1.35, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle periodic radio ping ring from the feed horn
-      const pingCycle = ((time * 0.00075 + s.glintOffset) % 1);
-      if (pingCycle < 0.7) {
-        const pingR = 3 + pingCycle * 22;
-        const pingAlpha = (1 - pingCycle / 0.7) * 0.42;
-        ctx.strokeStyle = `rgba(148, 236, 246, ${pingAlpha.toFixed(3)})`;
+        ctx.save();
+        ctx.translate(0, -halfH - 12);
+        const dishGrad = ctx.createLinearGradient(-12, -5, 12, 5);
+        dishGrad.addColorStop(0, '#F0FAFC');
+        dishGrad.addColorStop(0.55, '#9BC6D0');
+        dishGrad.addColorStop(1, '#315E6B');
+        ctx.fillStyle = dishGrad;
+        ctx.strokeStyle = 'rgba(232, 250, 252, 0.82)';
         ctx.lineWidth = 0.85;
         ctx.beginPath();
-        ctx.arc(0, -9, pingR, Math.PI * 1.18, Math.PI * 1.82);
+        ctx.ellipse(0, 0, 12, 4.6, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(210, 240, 246, 0.78)';
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(-7, 0);
+        ctx.lineTo(0, -9);
+        ctx.lineTo(7, 0);
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, -9, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        drawPing(0, -9);
+        ctx.restore();
       }
-      ctx.restore();
 
-      // Lower optical/lidar telescope barrel
-      ctx.fillStyle = '#25525E';
-      ctx.strokeStyle = 'rgba(182, 232, 240, 0.72)';
-      ctx.lineWidth = 0.8;
-      ctx.fillRect(-5.5, 11, 11, 9);
-      ctx.strokeRect(-5.5, 11, 11, 9);
+      // Lower payload variant
+      if (v.bottomAttachment === 'telescope') {
+        ctx.fillStyle = '#25525E';
+        ctx.strokeStyle = 'rgba(182, 232, 240, 0.72)';
+        ctx.lineWidth = 0.8;
+        ctx.fillRect(-5.5, halfH - 1, 11, 9);
+        ctx.strokeRect(-5.5, halfH - 1, 11, 9);
+        ctx.fillStyle = '#091F26';
+        ctx.beginPath();
+        ctx.ellipse(0, halfH + 8, 5.2, 1.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(130, 226, 240, 0.65)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        ctx.fillStyle = '#9CEEF8';
+        ctx.beginPath();
+        ctx.arc(-1.8, halfH + 7.6, 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (v.bottomAttachment === 'thruster') {
+        ctx.fillStyle = '#3A4E56';
+        ctx.strokeStyle = 'rgba(202, 230, 238, 0.72)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(-4, halfH - 1);
+        ctx.lineTo(4, halfH - 1);
+        ctx.lineTo(6.5, halfH + 8);
+        ctx.lineTo(-6.5, halfH + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Faint ion thruster glow
+        const ionPulse = 0.35 + ((Math.sin(time * 0.008 + s.glintOffset) + 1) * 0.5) * 0.4;
+        const ion = ctx.createRadialGradient(0, halfH + 10, 0, 0, halfH + 10, 8);
+        ion.addColorStop(0, `rgba(140, 236, 255, ${ionPulse.toFixed(3)})`);
+        ion.addColorStop(1, 'rgba(140, 236, 255, 0)');
+        ctx.fillStyle = ion;
+        ctx.beginPath();
+        ctx.arc(0, halfH + 10, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (v.bottomAttachment === 'dual-sensors') {
+        for (const sx of [-7, 7]) {
+          ctx.fillStyle = '#244A54';
+          ctx.strokeStyle = 'rgba(182, 232, 240, 0.72)';
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          ctx.arc(sx, halfH + 4.5, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#9CEEF8';
+          ctx.beginPath();
+          ctx.arc(sx - 1, halfH + 4, 1.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
-      // Coated dark glass lens aperture with crisp glint
-      ctx.fillStyle = '#091F26';
-      ctx.beginPath();
-      ctx.ellipse(0, 20, 5.2, 1.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(130, 226, 240, 0.65)';
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-      ctx.fillStyle = '#9CEEF8';
-      ctx.beginPath();
-      ctx.arc(-1.8, 19.6, 1.0, 0, Math.PI * 2);
-      ctx.fill();
+      // Main satellite bus theme colors
+      const busPalette =
+        v.busTheme === 'titanium-silver'
+          ? {
+              stops: ['#F2F7F9', '#BCCFD6', '#728A94', '#384B54'] as const,
+              stroke: 'rgba(235, 246, 250, 0.85)',
+              rib: 'rgba(255, 255, 255, 0.32)',
+              plateFill: 'rgba(12, 34, 42, 0.82)',
+              plateStroke: 'rgba(198, 238, 246, 0.65)',
+              text: '#F2FCFE',
+            }
+          : v.busTheme === 'slate-carbon'
+            ? {
+                stops: ['#5B727C', '#344750', '#1E2C33', '#10181C'] as const,
+                stroke: 'rgba(182, 224, 234, 0.78)',
+                rib: 'rgba(168, 214, 226, 0.25)',
+                plateFill: 'rgba(7, 22, 28, 0.88)',
+                plateStroke: 'rgba(148, 226, 238, 0.72)',
+                text: '#EBF9FB',
+              }
+            : v.busTheme === 'copper-foil'
+              ? {
+                  stops: ['#F5C9A8', '#C67E52', '#7E4627', '#422212'] as const,
+                  stroke: 'rgba(255, 224, 198, 0.78)',
+                  rib: 'rgba(255, 232, 214, 0.3)',
+                  plateFill: 'rgba(24, 14, 9, 0.84)',
+                  plateStroke: 'rgba(252, 212, 180, 0.65)',
+                  text: '#FFF2E6',
+                }
+              : {
+                  stops: ['#FAE2B4', '#D09955', '#8A5D2A', '#4A3015'] as const,
+                  stroke: 'rgba(255, 240, 210, 0.78)',
+                  rib: 'rgba(255, 246, 222, 0.32)',
+                  plateFill: 'rgba(22, 16, 8, 0.84)',
+                  plateStroke: 'rgba(255, 232, 184, 0.7)',
+                  text: '#FFF6DF',
+                };
 
-      // Central main satellite bus (gold MLI foil wrapped with titanium structural bands)
-      const busGrad = ctx.createLinearGradient(-15, -13, 15, 13);
-      busGrad.addColorStop(0, '#FAE2B4');
-      busGrad.addColorStop(0.38, '#D09955');
-      busGrad.addColorStop(0.72, '#8A5D2A');
-      busGrad.addColorStop(1, '#4A3015');
+      // Draw central bus silhouette based on variant
+      const traceBusShape = () => {
+        ctx.beginPath();
+        if (v.busShape === 'octagonal') {
+          const cut = 5;
+          ctx.moveTo(-halfW + cut, -halfH);
+          ctx.lineTo(halfW - cut, -halfH);
+          ctx.lineTo(halfW, -halfH + cut);
+          ctx.lineTo(halfW, halfH - cut);
+          ctx.lineTo(halfW - cut, halfH);
+          ctx.lineTo(-halfW + cut, halfH);
+          ctx.lineTo(-halfW, halfH - cut);
+          ctx.lineTo(-halfW, -halfH + cut);
+          ctx.closePath();
+        } else if (v.busShape === 'cylindrical') {
+          ctx.roundRect(-halfW, -halfH, v.busWidth, v.busHeight, halfH * 0.42);
+        } else {
+          ctx.roundRect(-halfW, -halfH, v.busWidth, v.busHeight, 3);
+        }
+      };
+
+      const busGrad = ctx.createLinearGradient(-halfW, -halfH, halfW, halfH);
+      busGrad.addColorStop(0, busPalette.stops[0]);
+      busGrad.addColorStop(0.38, busPalette.stops[1]);
+      busGrad.addColorStop(0.72, busPalette.stops[2]);
+      busGrad.addColorStop(1, busPalette.stops[3]);
       ctx.fillStyle = busGrad;
-      ctx.strokeStyle = 'rgba(255, 240, 210, 0.75)';
+      ctx.strokeStyle = busPalette.stroke;
       ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.roundRect(-14, -12, 28, 24, 3);
+      traceBusShape();
       ctx.fill();
       ctx.stroke();
 
-      // Brushed titanium cross-ribs & foil texture facets
-      ctx.strokeStyle = 'rgba(255, 246, 222, 0.35)';
+      // Subtle clipped structural ribs
+      ctx.save();
+      traceBusShape();
+      ctx.clip();
+      ctx.strokeStyle = busPalette.rib;
       ctx.lineWidth = 0.65;
       ctx.beginPath();
-      ctx.moveTo(-14, -4);
-      ctx.lineTo(14, -4);
-      ctx.moveTo(-14, 4);
-      ctx.lineTo(14, 4);
-      ctx.moveTo(-4, -12);
-      ctx.lineTo(-4, 12);
-      ctx.moveTo(4, -12);
-      ctx.lineTo(4, 12);
+      ctx.moveTo(-halfW, -halfH * 0.55);
+      ctx.lineTo(halfW, -halfH * 0.55);
+      ctx.moveTo(-halfW, halfH * 0.55);
+      ctx.lineTo(halfW, halfH * 0.55);
+      ctx.stroke();
+      ctx.restore();
+
+      // Side radiator plates variant
+      if (v.radiatorStyle === 'side-plates') {
+        ctx.fillStyle = '#DCEEF2';
+        ctx.fillRect(-halfW - 3.5, -7, 3.5, 14);
+        ctx.fillRect(halfW, -7, 3.5, 14);
+      } else if (v.radiatorStyle === 'folded-fins') {
+        ctx.fillStyle = '#B8DCE4';
+        ctx.fillRect(-halfW - 4.5, -9, 4.5, 6);
+        ctx.fillRect(-halfW - 4.5, 3, 4.5, 6);
+        ctx.fillRect(halfW, -9, 4.5, 6);
+        ctx.fillRect(halfW, 3, 4.5, 6);
+      }
+
+      // High-contrast recessed nameplate keeping "RBS" sharp on every satellite body
+      const plateW = Math.max(22, v.busWidth - 8);
+      const plateH = 10.5;
+      ctx.fillStyle = busPalette.plateFill;
+      ctx.strokeStyle = busPalette.plateStroke;
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.roundRect(-plateW / 2, -plateH / 2, plateW, plateH, 2);
+      ctx.fill();
       ctx.stroke();
 
-      // Titanium side radiator plates
-      ctx.fillStyle = '#DCEEF2';
-      ctx.fillRect(-17.5, -7, 3.5, 14);
-      ctx.fillRect(14, -7, 3.5, 14);
+      ctx.fillStyle = busPalette.text;
+      ctx.font = '700 7.2px "Archivo", "Manrope", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('RBS', 0, 0.4);
 
-      // Pulsing coral-red navigation strobe beacon on front corner
+      // Pulsing navigation strobe beacon on front corner
       const strobe = (Math.sin(time * 0.0065 + s.glintOffset) + 1) * 0.5;
       if (strobe > 0.55) {
-        const sGlow = ctx.createRadialGradient(9.5, -8, 0, 9.5, -8, 9);
-        sGlow.addColorStop(0, 'rgba(244, 135, 145, 0.95)');
-        sGlow.addColorStop(0.4, 'rgba(244, 135, 145, 0.35)');
-        sGlow.addColorStop(1, 'rgba(244, 135, 145, 0)');
+        const bx = halfW - 4.5;
+        const by = -halfH + 4;
+        const sGlow = ctx.createRadialGradient(bx, by, 0, bx, by, 9);
+        sGlow.addColorStop(0, `${v.beaconGlow}0.95)`);
+        sGlow.addColorStop(0.4, `${v.beaconGlow}0.35)`);
+        sGlow.addColorStop(1, `${v.beaconGlow}0)`);
         ctx.fillStyle = sGlow;
         ctx.beginPath();
-        ctx.arc(9.5, -8, 9, 0, Math.PI * 2);
+        ctx.arc(bx, by, 9, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = '#FFF0F2';
+        ctx.fillStyle = v.beaconCore;
         ctx.beginPath();
-        ctx.arc(9.5, -8, 1.6, 0, Math.PI * 2);
+        ctx.arc(bx, by, 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
       // Crisp specular star-glint on sunlit bus corner
       const glintStrength = Math.pow(Math.max(0, Math.sin(time * 0.002 + s.glintOffset)), 8);
       if (glintStrength > 0.2) {
-        const g = ctx.createRadialGradient(-9, -9, 0, -9, -9, 14 * glintStrength);
+        const gx = -halfW + 4.5;
+        const gy = -halfH + 3.5;
+        const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, 14 * glintStrength);
         g.addColorStop(0, `rgba(255, 255, 255, ${(0.85 * glintStrength).toFixed(3)})`);
         g.addColorStop(1, 'rgba(255, 255, 255, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(-9, -9, 14 * glintStrength, 0, Math.PI * 2);
+        ctx.arc(gx, gy, 14 * glintStrength, 0, Math.PI * 2);
         ctx.fill();
       }
 

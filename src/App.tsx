@@ -2767,7 +2767,7 @@ export default function App() {
                   onClick={() => void handleOwnerSignIn()}
                   className="text-[#83AEB5] hover:text-[#EEF7F8] transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {signingIn ? 'Signing In...' : 'Owner Sign In'}
+                  {signingIn ? 'RBS...' : 'RBS'}
                 </button>
               ))}
           </div>
